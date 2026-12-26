@@ -198,27 +198,65 @@ void portVitaReadPad(PADStatus* s) {
     s->triggerRight = c.buttons & SCE_CTRL_RTRIGGER ? 255 : 0;
 }
 
-/* ------------------------------------------------------------- the disc image: the first .ciso, .iso or .gcm of the folder */
+/* ------------------------------------------------------------- the disc image: the .ciso, .iso or .gcm of the
+ * folder that is this program's release (each release is a program of its own) */
+static char sOther[7]; /* a disc of another release found instead */
+
+static int discId(const char* path, char id[7]) {
+    unsigned char head[9];
+    FILE* f = fopen(path, "rb");
+    int ok = 0;
+    memset(id, 0, 7);
+    if (f == NULL) {
+        return 0;
+    }
+    if (fread(head, 1, sizeof head, f) == sizeof head) {
+        if (memcmp(head, "CISO", 4) != 0) {
+            memcpy(id, head, 6);
+            ok = 1;
+        } else if (head[8] != 0 && fseek(f, 0x8000, SEEK_SET) == 0) {
+            ok = fread(id, 1, 6, f) == 6;
+        }
+    }
+    fclose(f);
+    return ok && memcmp(id, "G8M", 3) == 0;
+}
+
 static int findDisc(char* out, size_t size) {
     static const char* const kinds[] = {".ciso", ".iso", ".gcm"};
-    unsigned k;
-    for (k = 0; k < sizeof kinds / sizeof kinds[0]; k++) {
-        DIR* d = opendir(DATA);
-        struct dirent* e;
-        if (d == NULL) {
-            return 0;
-        }
-        while ((e = readdir(d)) != NULL) {
-            const size_t n = strlen(e->d_name), m = strlen(kinds[k]);
-            if (n > m && strcasecmp(e->d_name + n - m, kinds[k]) == 0) {
-                snprintf(out, size, DATA "/%s", e->d_name);
+    DIR* d = opendir(DATA);
+    struct dirent* e;
+    if (d == NULL) {
+        return 0;
+    }
+    while ((e = readdir(d)) != NULL) {
+        const size_t n = strlen(e->d_name);
+        unsigned k;
+        for (k = 0; k < sizeof kinds / sizeof kinds[0]; k++) {
+            const size_t m = strlen(kinds[k]);
+            char id[7];
+            if (n <= m || strcasecmp(e->d_name + n - m, kinds[k]) != 0) {
+                continue;
+            }
+            snprintf(out, size, DATA "/%s", e->d_name);
+            if (!discId(out, id)) {
+                printf("[vita] %s: not a disc of this game\n", out);
+                continue;
+            }
+            printf("[vita] %s: %s\n", out, id);
+            if (strcmp(id, PORT_GAME_ID) == 0) {
                 closedir(d);
                 return 1;
             }
+            memcpy(sOther, id, sizeof sOther);
         }
-        closedir(d);
     }
+    closedir(d);
     return 0;
+}
+
+static const char* region(const char* id) {
+    return id[3] == 'E' ? "American" : id[3] == 'P' ? "European" : id[3] == 'J' ? "Japanese" : "unknown";
 }
 
 /* ux0:data/ttyd/env.txt: Paper Cut's own test switches, one NAME=value a line (docs/TESTING.md there) */
@@ -257,7 +295,7 @@ static void stop(const char* what) {
 int main(void) {
     static char disc[512];
     char* argv[3] = {(char*)"ttyd", disc, NULL};
-    char why[64];
+    static char why[200];
     SceUID t;
     int rc;
     mkdir("ux0:data", 0777);
@@ -275,7 +313,12 @@ int main(void) {
         sceKernelStartThread(t, 0, NULL);
     }
     if (!findDisc(disc, sizeof disc)) {
-        stop("no .ciso, .iso or .gcm in " DATA " (Start closes)");
+        if (sOther[0] != '\0') {
+            snprintf(why, sizeof why, "this program is for the %s disc (%s); the one in " DATA " is the %s one (%s). Start closes",
+                     region(PORT_GAME_ID), PORT_GAME_ID, region(sOther), sOther);
+            stop(why);
+        }
+        stop("no .ciso, .iso or .gcm of the game in " DATA " (Start closes)");
     }
     printf("[vita] disc image: %s\n", disc);
     setenv("TTYD_USER_DIR", DATA, 1);
@@ -286,7 +329,7 @@ int main(void) {
     sFrameStart = 0;
     sStage = "running";
     rc = ttyd_headless_main(2, argv);
-    snprintf(why, sizeof why, "the game stopped (%d): see the log. Start closes", rc);
+    snprintf(why, sizeof why, "the game stopped (%d): see ttyd.log and ttyd-errors.log. Start closes", rc);
     stop(why);
     return 0;
 }
