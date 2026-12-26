@@ -5,6 +5,7 @@
 - Se compila con clang (los RELs van enlazados y usan `#pragma clang section`) sobre las cabeceras de VitaSDK; enlaza su GCC.
 - Sin PIC (`vita-elf-create` no admite relocalizaciones GOT) y con TLS emulado (`-femulated-tls`).
 - `pthread_create` va envuelto: sin tamaño de pila la Vita da 32 KB.
+- `-Wl,-u,pthread_cancel`: sin ese símbolo libstdc++ cree que el programa no tiene hilos y `std::thread` lanza una excepción (prueba 1 en consola).
 
 ## Memoria
 - Programa: 16 MB de código, 8 de datos y 34 de bss. Memoria del juego: 64 MB. Montón: 256 MB (necesita ATTRIBUTE2=12).

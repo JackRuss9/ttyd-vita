@@ -5,7 +5,9 @@ set_source_files_properties(${_v}/src/vita_main.c TARGET_DIRECTORY ttyd PROPERTI
     COMPILE_DEFINITIONS "PORT_GAME_ID=\"${TTYD_VERSION}\"" INCLUDE_DIRECTORIES ${_v}/src)
 set_property(SOURCE ${CMAKE_SOURCE_DIR}/port/src/headless/main_headless.c APPEND PROPERTY COMPILE_DEFINITIONS
     main=ttyd_headless_main)
-target_link_options(ttyd PRIVATE -Wl,-q -Wl,--gc-sections -Wl,-z,nocopyreloc -Wl,--wrap=pthread_create)
+# pthread_cancel: libstdc++ takes a program without it for one without threads (a weak reference, which does not
+# bring it in from libpthread.a), and std::thread throws.
+target_link_options(ttyd PRIVATE -Wl,-u,pthread_cancel -Wl,-q -Wl,--gc-sections -Wl,-z,nocopyreloc -Wl,--wrap=pthread_create)
 target_link_libraries(ttyd PRIVATE SceDisplay_stub SceCtrl_stub ScePower_stub SceNet_stub SceNetCtl_stub SceRtc_stub
     SceSysmem_stub SceKernelThreadMgr_stub SceProcessmgr_stub SceIofilemgr_stub pthread m)
 set(_out ${CMAKE_BINARY_DIR}/ttyd-vita)
@@ -20,7 +22,7 @@ endif()
 add_custom_command(OUTPUT ${_out}.vpk
     COMMAND ${VITASDK}/bin/vita-elf-create $<TARGET_FILE:ttyd> ${_out}.velf
     COMMAND ${VITASDK}/bin/vita-make-fself -c ${_out}.velf ${_out}.self
-    COMMAND ${VITASDK}/bin/vita-mksfoex -s TITLE_ID=${_id} -s APP_VER=00.01 -d ATTRIBUTE2=12
+    COMMAND ${VITASDK}/bin/vita-mksfoex -s TITLE_ID=${_id} -s APP_VER=00.02 -d ATTRIBUTE2=12
         "Paper Mario TTYD" ${_out}.sfo
     COMMAND ${VITASDK}/bin/vita-pack-vpk -s ${_out}.sfo -b ${_out}.self
         -a ${_art}/icon0.png=sce_sys/icon0.png -a ${_art}/bg.png=sce_sys/livearea/contents/bg.png

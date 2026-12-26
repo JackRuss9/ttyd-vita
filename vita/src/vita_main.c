@@ -23,6 +23,7 @@
 
 #define DATA "ux0:data/ttyd"
 
+unsigned int _pthread_stack_default_user = 512 * 1024;
 int _newlib_heap_size_user = 256 * 1024 * 1024;
 unsigned int sceUserMainThreadStackSize = 4 * 1024 * 1024;
 
@@ -149,7 +150,7 @@ static int statusThread(SceSize size, void* arg) {
         sWorstUs = 0;
         last = now;
         line(1, 0xff60d0ffu, " Paper Mario: The Thousand-Year Door for the PS Vita");
-        line(2, 0xffb0b0b0u, " Test 1: the game runs, nothing of it is drawn or heard yet. Log: " DATA "/ttyd.log");
+        line(2, 0xffb0b0b0u, " Test 2: the game runs, nothing of it is drawn or heard yet. Log: " DATA "/ttyd.log");
         line(4, 0xffffffffu, " State: %s", sStage);
         line(5, 0xffffffffu, " Game frames: %u (%u in the last second)", now, n);
         line(6, 0xffffffffu, " Processor time per game frame: %u.%02u ms, the longest %u.%02u ms", n ? busy / n / 1000 : 0,
@@ -307,7 +308,7 @@ int main(void) {
     scePowerSetGpuXbarClockFrequency(166);
     sceCtrlSetSamplingMode(SCE_CTRL_MODE_ANALOG_WIDE);
     screenInit();
-    printf("[vita] Paper Mario TTYD for the PS Vita, test 1 (%s), main at %p\n", PORT_GAME_ID, (void*)main);
+    printf("[vita] Paper Mario TTYD for the PS Vita, test 2 (%s), main at %p\n", PORT_GAME_ID, (void*)main);
     t = sceKernelCreateThread("ttyd_status", statusThread, 0x10000100 + 10, 0x10000, 0, SCE_KERNEL_CPU_MASK_USER_2, NULL);
     if (t >= 0) {
         sceKernelStartThread(t, 0, NULL);
