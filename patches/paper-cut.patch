@@ -1,0 +1,336 @@
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index d57312b9..33ec6d64 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -32,6 +32,9 @@ if(NOT DEFINED CMAKE_PROJECT_TOP_LEVEL_INCLUDES AND NOT "$ENV{PAPERCUT_NODEPCACH
+ endif()
+ project(ttyd_pc C CXX)
+ set(CMAKE_EXPORT_COMPILE_COMMANDS ON) # tools/port/gen_statics.py reads it
++if(TTYD_VITA_DIR)
++    set(CMAKE_DL_LIBS "") # (no libdl on the PS Vita)
++endif()
+ 
+ set(CMAKE_C_STANDARD 11)
+ set(CMAKE_C_EXTENSIONS ON)
+@@ -162,6 +165,9 @@ else()
+     set(TTYD_WEB OFF)
+ endif()
+ set(CMAKE_POSITION_INDEPENDENT_CODE ON)
++if(TTYD_VITA_DIR)
++    set(CMAKE_POSITION_INDEPENDENT_CODE OFF) # (a Vita program is moved by its own relocations, not a GOT)
++endif()
+ # The C math library is separate (libm) except on Windows.
+ if(WIN32)
+     set(TTYD_LIBM)
+@@ -1153,7 +1159,7 @@ if(TTYD_BACKEND STREQUAL "aurora")
+     set_source_files_properties(${CMAKE_SOURCE_DIR}/libs/lua/src/ltable.c ${CMAKE_SOURCE_DIR}/libs/lua/src/lstring.c
+         PROPERTIES COMPILE_DEFINITIONS LUA_PORT_POINTER_HASH=1)
+     target_compile_definitions(lua PRIVATE _CRT_SECURE_NO_WARNINGS=1)
+-    set_target_properties(lua PROPERTIES C_STANDARD 99 POSITION_INDEPENDENT_CODE ON)
++    set_target_properties(lua PROPERTIES C_STANDARD 99 POSITION_INDEPENDENT_CODE ${CMAKE_POSITION_INDEPENDENT_CODE})
+ endif()
+ 
+ # Opus: the decoder only, from RFC 6716's reference implementation (libs/opus_rfc6716, BSD licence in its
+@@ -1173,7 +1179,7 @@ else()
+     target_compile_definitions(ttyd_opus PRIVATE OPUS_BUILD VAR_ARRAYS)
+     target_compile_options(ttyd_opus PRIVATE -w)
+ endif()
+-set_target_properties(ttyd_opus PROPERTIES C_STANDARD 99 POSITION_INDEPENDENT_CODE ON)
++set_target_properties(ttyd_opus PROPERTIES C_STANDARD 99 POSITION_INDEPENDENT_CODE ${CMAKE_POSITION_INDEPENDENT_CODE})
+ 
+ # Recomp Achievements' library (libs/rl_achievements, v1.2.0 of github.com/elripalda/RecompAchievements, its own
+ # licence in LICENSE, with cJSON and rcheevos' runtime under MIT; docs/THIRD_PARTY.md): the achievements earned, told
+@@ -1198,7 +1204,7 @@ elseif(NOT EMSCRIPTEN)
+     find_package(Threads REQUIRED)
+     target_link_libraries(ttyd_rl_ach PUBLIC Threads::Threads)
+ endif()
+-set_target_properties(ttyd_rl_ach PROPERTIES C_STANDARD 99 POSITION_INDEPENDENT_CODE ON)
++set_target_properties(ttyd_rl_ach PROPERTIES C_STANDARD 99 POSITION_INDEPENDENT_CODE ${CMAKE_POSITION_INDEPENDENT_CODE})
+ 
+ # libvpx 1.15.2's VP9 decoder (libs/libvpx, BSD licence in its LICENSE, with its PATENTS grant; docs/THIRD_PARTY.md):
+ # the remake's movies from the player's own dump (port/src/aurora/remake_movie_aurora.c, port/remake_movie.h).
+@@ -1219,7 +1225,7 @@ if(TTYD_BACKEND STREQUAL "aurora")
+         find_package(Threads REQUIRED)
+         target_link_libraries(ttyd_vpx PRIVATE Threads::Threads)
+     endif()
+-    set_target_properties(ttyd_vpx PROPERTIES C_STANDARD 99 POSITION_INDEPENDENT_CODE ON)
++    set_target_properties(ttyd_vpx PROPERTIES C_STANDARD 99 POSITION_INDEPENDENT_CODE ${CMAKE_POSITION_INDEPENDENT_CODE})
+ endif()
+ 
+ # Save states (port/src/aurora/savestate_aurora.c; Aurora with static RELs):
+@@ -3311,3 +3317,8 @@ if(TTYD_SETTINGS_LAYOUT_CHECK AND TTYD_BACKEND STREQUAL "aurora" AND NOT CMAKE_C
+         COMMAND $<TARGET_FILE:ttyd> --settings-layout-check
+         COMMENT "Checking every setting has its place (settings_layout.cpp)")
+ endif()
++
++# The PS Vita (github.com/JackRuss9/ttyd-vita): its own start and package around the program.
++if(TTYD_VITA_DIR)
++    include(${TTYD_VITA_DIR}/cmake/vita-app.cmake)
++endif()
+diff --git a/port/include/port_prefix.h b/port/include/port_prefix.h
+index f16b841d..25dcf8f0 100644
+--- a/port/include/port_prefix.h
++++ b/port/include/port_prefix.h
+@@ -95,7 +95,9 @@ static inline double __frsqrte(double x) { return 1.0 / sqrt(x); }
+ #define srand ttyd_srand
+ int ttyd_rand(void);
+ void ttyd_srand(unsigned int seed);
++#ifndef __vita__ /* (newlib's <math.h> macros call it by its own name) */
+ #define __fpclassifyf ttyd___fpclassifyf
++#endif
+ #ifndef __cplusplus
+ /* The maths functions whose results differ between C libraries: the
+  * GameCube's own (MSL's fdlibm, port/include/port/fdlibm_pc.h), the same on
+diff --git a/port/src/common/snapheap_pc.c b/port/src/common/snapheap_pc.c
+index 564a729f..affb453a 100644
+--- a/port/src/common/snapheap_pc.c
++++ b/port/src/common/snapheap_pc.c
+@@ -15,13 +15,17 @@
+ #include <windows.h>
+ #else
+ #include <pthread.h>
++#ifndef __vita__
+ #include <sys/mman.h>
+ #endif
++#endif
+ 
+ #ifdef __EMSCRIPTEN__
+ /* the browser: no reserving, so the region is part of the page's memory, taken from malloc (its
+  * pages untouched until used; Emscripten's mmap would zero all of them) */
+ #define REGION_SIZE ((size_t)768 << 20)
++#elif defined(__vita__)
++#define REGION_SIZE ((size_t)32 << 20) /* taken whole from the heap: the Vita has no reserving */
+ #else
+ #define REGION_SIZE ((size_t)1 << 30) /* reserved; only what is used is committed */
+ #endif
+@@ -114,7 +118,7 @@ static int init(void) {
+     if (sBase != NULL && !commitTo(FIRST_BLOCK)) {
+         sBase = NULL;
+     }
+-#elif defined(__EMSCRIPTEN__)
++#elif defined(__EMSCRIPTEN__) || defined(__vita__)
+     sBase = (uint8_t*)aligned_alloc(ALIGN, REGION_SIZE);
+ #else
+     {
+diff --git a/port/src/common/statesync_net_pc.c b/port/src/common/statesync_net_pc.c
+index e7c69296..848b117f 100644
+--- a/port/src/common/statesync_net_pc.c
++++ b/port/src/common/statesync_net_pc.c
+@@ -2698,7 +2698,11 @@ static void openListen(void) {
+     memset(&a6, 0, sizeof(a6));
+     a6.sin6_family = AF_INET6;
+     a6.sin6_port = htons((unsigned short)S.port);
++#ifdef __vita__
++    memset(&a6.sin6_addr, 0, sizeof a6.sin6_addr); /* (its library has no in6addr_any) */
++#else
+     a6.sin6_addr = in6addr_any;
++#endif
+     if (bind(s, (struct sockaddr*)&a6, sizeof(a6)) != 0 || listen(s, 4) != 0) {
+         ssLog("net: can't listen on port %d", S.port);
+         closeSocket(s);
+diff --git a/port/src/headless/sdk/dvd_pc.c b/port/src/headless/sdk/dvd_pc.c
+index b46c7c80..5272a908 100644
+--- a/port/src/headless/sdk/dvd_pc.c
++++ b/port/src/headless/sdk/dvd_pc.c
+@@ -17,7 +17,9 @@
+ #include <windows.h>
+ #else
+ #include <fcntl.h>
++#ifndef __vita__
+ #include <sys/mman.h>
++#endif
+ #include <unistd.h>
+ #include <dirent.h>
+ #include <strings.h>
+@@ -84,6 +86,62 @@ static u32 be32(const u8* p) {
+     return (u32)p[0] << 24 | (u32)p[1] << 16 | (u32)p[2] << 8 | p[3];
+ }
+ 
++/* A Dolphin/Wiimms .ciso: a 32 KiB header ("CISO", the block size as a little-endian word, one byte per
++ * block: stored or not), then the stored blocks one after the other. sCisoBlock 0: a plain image. */
++#define CISO_HEADER 0x8000u
++#define CISO_BLOCKS (CISO_HEADER - 8u)
++static u32 sCisoBlock;
++static u16* sCisoIndex; /* each block's place among the stored ones, or 0xFFFF */
++
++static BOOL cisoOpen(FILE* f) {
++    u8 head[8];
++    u8* map;
++    u32 i, n = 0;
++    sCisoBlock = 0;
++    if (fseeko(f, 0, SEEK_SET) != 0 || fread(head, 1, 8, f) != 8) {
++        return FALSE;
++    }
++    if (memcmp(head, "CISO", 4) != 0) {
++        return TRUE; /* a plain image */
++    }
++    map = (u8*)malloc(CISO_BLOCKS);
++    sCisoIndex = (u16*)malloc(CISO_BLOCKS * sizeof(u16));
++    if (map == NULL || sCisoIndex == NULL || fread(map, 1, CISO_BLOCKS, f) != CISO_BLOCKS) {
++        free(map);
++        return FALSE;
++    }
++    for (i = 0; i < CISO_BLOCKS; i++) {
++        sCisoIndex[i] = map[i] != 0 ? (u16)n++ : 0xFFFF;
++    }
++    free(map);
++    sCisoBlock = (u32)head[4] | (u32)head[5] << 8 | (u32)head[6] << 16 | (u32)head[7] << 24;
++    return sCisoBlock >= 0x8000u && (sCisoBlock & (sCisoBlock - 1)) == 0;
++}
++
++static BOOL isoSeek(u64 offset);
++
++/* bytes of the disc from f, whatever the image's form; what it does not store reads as zeros */
++static size_t isoRead(FILE* f, u64 offset, void* dst, size_t length) {
++    u8* out = (u8*)dst;
++    size_t done = 0;
++    if (sCisoBlock == 0) {
++        return isoSeek(offset) ? fread(dst, 1, length, f) : 0;
++    }
++    while (done < length) {
++        const u64 at = offset + done;
++        const u32 block = (u32)(at / sCisoBlock), in = (u32)(at % sCisoBlock);
++        size_t n = sCisoBlock - in < length - done ? sCisoBlock - in : length - done;
++        if (block >= CISO_BLOCKS || sCisoIndex[block] == 0xFFFF) {
++            memset(out + done, 0, n);
++        } else if (!isoSeek((u64)CISO_HEADER + (u64)sCisoIndex[block] * sCisoBlock + in)
++                   || fread(out + done, 1, n, f) != n) {
++            break;
++        }
++        done += n;
++    }
++    return done;
++}
++
+ static BOOL isoSeek(u64 offset) {
+ #ifdef _WIN32
+     return _fseeki64(sIso, (long long)offset, SEEK_SET) == 0;
+@@ -93,7 +151,12 @@ static BOOL isoSeek(u64 offset) {
+ }
+ 
+ static void mapIso(const char* path) {
+-#ifdef _WIN32
++    if (sCisoBlock != 0) {
++        return; /* (its blocks are not where the disc has them) */
++    }
++#if defined(__vita__)
++    (void)path; /* (no mapped files, and the image is larger than the memory) */
++#elif defined(_WIN32)
+     wchar_t w[1024]; /* (UTF-8 paths: port/file_pc.h) */
+     HANDLE file = MultiByteToWideChar(CP_UTF8, 0, path, -1, w, 1024) > 0
+                       ? CreateFileW(w, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL)
+@@ -133,17 +196,18 @@ BOOL portDvdOpenIso(const char* path, char id[6]) {
+     if (f == NULL) {
+         return FALSE;
+     }
+-    if (fread(head, 1, sizeof(head), f) != sizeof(head) || be32(head + 0x1C) != 0xC2339F3Du) {
++    sIso = f;
++    if (!cisoOpen(f) || isoRead(f, 0, head, sizeof(head)) != sizeof(head) || be32(head + 0x1C) != 0xC2339F3Du) {
+         fclose(f); /* (0x1C: the GameCube disc magic) */
++        sIso = NULL;
+         return FALSE;
+     }
+     fstOff = be32(head + 0x424);
+     fstSize = be32(head + 0x428);
+-    sIso = f;
+     /* one byte more, a NUL: the last name ends within the table even on a
+      * damaged disc */
+     sFst = (u8*)malloc((size_t)fstSize + 1);
+-    if (sFst == NULL || !isoSeek(fstOff) || fread(sFst, 1, fstSize, f) != fstSize || fstSize < 12) {
++    if (sFst == NULL || isoRead(f, fstOff, sFst, fstSize) != fstSize || fstSize < 12) {
+         fclose(f);
+         free(sFst);
+         sFst = NULL;
+@@ -485,11 +549,7 @@ static s32 readEntry(DVDFileInfo* fileInfo, void* addr, s32 length, s32 offset)
+         }
+         while (atomic_flag_test_and_set_explicit(&sIsoLock, memory_order_acquire)) {
+         }
+-        if (!isoSeek((u64)be32(sFst + i * 12 + 4) + (u32)offset)) {
+-            atomic_flag_clear_explicit(&sIsoLock, memory_order_release);
+-            return -1;
+-        }
+-        got = fread(addr, 1, (size_t)length, sIso);
++        got = isoRead(sIso, (u64)be32(sFst + i * 12 + 4) + (u32)offset, addr, (size_t)length);
+         atomic_flag_clear_explicit(&sIsoLock, memory_order_release);
+         fileInfo->cb.transferredSize = (u32)got;
+         fileInfo->cb.state = 0;
+diff --git a/port/src/headless/sdk/os_pc.c b/port/src/headless/sdk/os_pc.c
+index 8e5cc25a..25e8d8bd 100644
+--- a/port/src/headless/sdk/os_pc.c
++++ b/port/src/headless/sdk/os_pc.c
+@@ -26,7 +26,11 @@ u32 OSGetSoundMode(void) { return (u32)*soundModeSetting(); }
+ void OSSetSoundMode(u32 mode) { *soundModeSetting() = mode != 0; }
+ 
+ /* Main RAM is 24 MiB on retail; extra headroom costs nothing on PC. */
++#if UINTPTR_MAX <= 0xFFFFFFFFu
++#define PC_ARENA_SIZE (64u * 1024 * 1024) /* (32-bit pointers: the game's own sizes; the memory is the console's) */
++#else
+ #define PC_ARENA_SIZE (128u * 1024 * 1024)
++#endif
+ 
+ /* OSTime counts timer ticks (bus clock / 4) since 2000-01-01 00:00. */
+ #define OS_TIME_EPOCH_UNIX 946684800LL
+diff --git a/port/src/headless/sdk/pad_pc.c b/port/src/headless/sdk/pad_pc.c
+index 4af37894..2b6cfca3 100644
+--- a/port/src/headless/sdk/pad_pc.c
++++ b/port/src/headless/sdk/pad_pc.c
+@@ -4,6 +4,9 @@
+ #include <stdlib.h>
+ #include <string.h>
+ #include "port/platform.h"
++#ifdef __vita__
++#include "vita_port.h"
++#endif
+ 
+ BOOL PADInit(void) {
+     return TRUE;
+@@ -19,6 +22,9 @@ u32 PADRead(PADStatus* status) {
+         memset(&status[chan], 0, sizeof(PADStatus));
+         status[chan].err = portPlatformReadPad(chan, &status[chan]) ? PAD_ERR_NONE : PAD_ERR_NO_CONTROLLER;
+     }
++#ifdef __vita__
++    portVitaReadPad(&status[0]);
++#endif
+     return 0;
+ }
+ 
+diff --git a/port/src/headless/sdk/vi_pc.c b/port/src/headless/sdk/vi_pc.c
+index 3df2e81b..14b7a3ba 100644
+--- a/port/src/headless/sdk/vi_pc.c
++++ b/port/src/headless/sdk/vi_pc.c
+@@ -147,8 +147,18 @@ static void paceFrame(void) {
+     sNextRetrace += FIELD_TICKS;
+ }
+ 
++#ifdef __vita__
++#include "vita_port.h"
++#endif
++
+ void VIWaitForRetrace(void) {
++#ifdef __vita__
++    portVitaFrameEnd();
++#endif
+     paceFrame();
++#ifdef __vita__
++    portVitaFrameBegin();
++#endif
+     if (!portPlatformPoll()) {
+         exit(0);
+     }
+diff --git a/src/system.c b/src/system.c
+index 3f4cc9f7..0ac862f3 100644
+--- a/src/system.c
++++ b/src/system.c
+@@ -100,10 +100,12 @@ const char* getMarioStDvdRoot(void) {
+ 
+ #if VERSION >= VERSION_DEMO_EU
+ /** PAL and the EU demo keep the assertion helpers that the other versions strip */
++#ifndef __vita__ /* (newlib has one, with other types) */
+ BOOL __assert(const char* filename, s32 line, const char* assertion) {
+     OSPanic(filename, line, assertion);
+     return TRUE;
+ }
++#endif
+ 
+ /**
+  * PAL only: assertion failure with a printf-style message;

@@ -1,0 +1,292 @@
+/* The PS Vita's start: memory, clocks, the log, the disc image, and a screen that says how the game is doing
+ * (this build draws nothing of the game yet). Then Paper Cut's own main. */
+#include <dirent.h>
+#include <stdarg.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <strings.h>
+#include <malloc.h>
+#include <sys/stat.h>
+#include <unistd.h>
+#include <psp2/ctrl.h>
+#include <psp2/display.h>
+#include <psp2/kernel/processmgr.h>
+#include <psp2/kernel/sysmem.h>
+#include <psp2/kernel/threadmgr.h>
+#include <psp2/power.h>
+#include <pthread.h>
+#include <signal.h>
+#include <time.h>
+#include "font8x16.h"
+#include "vita_port.h"
+
+#define DATA "ux0:data/ttyd"
+
+int _newlib_heap_size_user = 256 * 1024 * 1024;
+unsigned int sceUserMainThreadStackSize = 4 * 1024 * 1024;
+
+int ttyd_headless_main(int argc, char** argv);
+int seqGetSeq(void);
+
+/* ------------------------------------------------------------- what the console's C library leaves out */
+int timespec_get(struct timespec* ts, int base) {
+    return clock_gettime(CLOCK_REALTIME, ts) == 0 ? base : 0;
+}
+
+int sigaltstack(const stack_t* in, stack_t* out) {
+    (void)in;
+    (void)out;
+    return -1;
+}
+
+/* A thread made without a stack size gets 32 KB here, too little for code written for a PC (-Wl,--wrap). */
+int __real_pthread_create(pthread_t* t, const pthread_attr_t* a, void* (*f)(void*), void* p);
+int __wrap_pthread_create(pthread_t* t, const pthread_attr_t* a, void* (*f)(void*), void* p) {
+    pthread_attr_t own;
+    size_t size = 0;
+    int detach = PTHREAD_CREATE_JOINABLE, rc;
+    if (a != NULL) {
+        pthread_attr_getstacksize(a, &size);
+        pthread_attr_getdetachstate(a, &detach);
+    }
+    if (size >= 512 * 1024) {
+        return __real_pthread_create(t, a, f, p);
+    }
+    pthread_attr_init(&own);
+    pthread_attr_setstacksize(&own, 512 * 1024);
+    pthread_attr_setdetachstate(&own, detach);
+    rc = __real_pthread_create(t, &own, f, p);
+    pthread_attr_destroy(&own);
+    return rc;
+}
+
+/* ------------------------------------------------------------- the screen */
+enum { W = 960, H = 544, STRIDE = 960, COLS = W / 8, ROWS = H / 16 };
+static unsigned* sFb;
+
+static void screenInit(void) {
+    SceUID m = sceKernelAllocMemBlock("ttyd_screen", SCE_KERNEL_MEMBLOCK_TYPE_USER_CDRAM_RW, 2 * 1024 * 1024 + 256 * 1024, NULL);
+    SceDisplayFrameBuf fb;
+    void* p = NULL;
+    if (m < 0 || sceKernelGetMemBlockBase(m, &p) < 0) {
+        return;
+    }
+    sFb = (unsigned*)p;
+    memset(sFb, 0, STRIDE * H * 4);
+    memset(&fb, 0, sizeof fb);
+    fb.size = sizeof fb;
+    fb.base = sFb;
+    fb.pitch = STRIDE;
+    fb.pixelformat = SCE_DISPLAY_PIXELFORMAT_A8B8G8R8;
+    fb.width = W;
+    fb.height = H;
+    sceDisplaySetFrameBuf(&fb, SCE_DISPLAY_SETBUF_NEXTFRAME);
+}
+
+static void line(int row, unsigned color, const char* format, ...) {
+    char text[COLS + 1];
+    va_list args;
+    int c, x, y;
+    if (sFb == NULL || row >= ROWS) {
+        return;
+    }
+    va_start(args, format);
+    vsnprintf(text, sizeof text, format, args);
+    va_end(args);
+    for (c = 0; c < COLS; c++) {
+        const unsigned char ch = c < (int)strlen(text) ? (unsigned char)text[c] : ' ';
+        const unsigned char* g = kFont[ch >= 32 && ch < 127 ? ch - 32 : 0];
+        for (y = 0; y < 16; y++) {
+            unsigned* d = sFb + (row * 16 + y) * STRIDE + c * 8;
+            for (x = 0; x < 8; x++) {
+                d[x] = g[y] >> (7 - x) & 1 ? color : 0xff201008u;
+            }
+        }
+    }
+}
+
+/* ------------------------------------------------------------- the log: stdout and stderr, and its last lines on the screen */
+static void logStart(void) {
+    rename(DATA "/ttyd.log", DATA "/ttyd-previous.log");
+    freopen(DATA "/ttyd.log", "w", stdout);
+    setvbuf(stdout, NULL, _IOLBF, 4096);
+    freopen(DATA "/ttyd-errors.log", "w", stderr);
+    setvbuf(stderr, NULL, _IONBF, 0);
+}
+
+/* ------------------------------------------------------------- the game's frames (vi_pc.c) */
+static volatile unsigned sFrames;
+static volatile unsigned sBusyUs, sWorstUs; /* since the last look */
+static uint64_t sFrameStart;
+static const char* volatile sStage = "starting";
+
+void portVitaFrameEnd(void) { /* the game's work for this frame is done: it waits for the next */
+    if (sFrameStart != 0) {
+        const unsigned us = (unsigned)(sceKernelGetProcessTimeWide() - sFrameStart);
+        sBusyUs += us;
+        if (us > sWorstUs) {
+            sWorstUs = us;
+        }
+    }
+    sFrames++;
+}
+
+void portVitaFrameBegin(void) {
+    sFrameStart = sceKernelGetProcessTimeWide();
+}
+
+static int statusThread(SceSize size, void* arg) {
+    static const char* const seqs[] = {"logo", "title", "game", "map change", "battle", "game over", "load"};
+    unsigned last = 0, tick = 0;
+    (void)size;
+    (void)arg;
+    for (;;) {
+        const struct mallinfo mi = mallinfo();
+        const unsigned now = sFrames, n = now - last, busy = sBusyUs, worst = sWorstUs;
+        const int seq = now != 0 ? seqGetSeq() : -1;
+        sBusyUs = 0;
+        sWorstUs = 0;
+        last = now;
+        line(1, 0xff60d0ffu, " Paper Mario: The Thousand-Year Door for the PS Vita");
+        line(2, 0xffb0b0b0u, " Test 1: the game runs, nothing of it is drawn or heard yet. Log: " DATA "/ttyd.log");
+        line(4, 0xffffffffu, " State: %s", sStage);
+        line(5, 0xffffffffu, " Game frames: %u (%u in the last second)", now, n);
+        line(6, 0xffffffffu, " Processor time per game frame: %u.%02u ms, the longest %u.%02u ms", n ? busy / n / 1000 : 0,
+             n ? busy / n % 1000 / 10 : 0, worst / 1000, worst % 1000 / 10);
+        line(7, 0xffffffffu, " Sequence: %d (%s)", seq, seq >= 0 && seq < (int)(sizeof seqs / sizeof seqs[0]) ? seqs[seq] : "-");
+        line(8, 0xffffffffu, " Memory: %u KB in use of %u KB", (unsigned)mi.uordblks / 1024, _newlib_heap_size_user / 1024);
+        line(10, 0xffb0b0b0u, " The buttons reach the game. Start + Select + L + R closes it.");
+        if (++tick % 5 == 0) {
+            printf("[vita] frame %u, %u a second, %u us of processor per frame, longest %u us, sequence %d, heap %u KB\n", now, n,
+                   n ? busy / n : 0, worst, seq, (unsigned)mi.uordblks / 1024);
+            fflush(stdout);
+        }
+        sceKernelDelayThread(1000 * 1000);
+    }
+    return 0;
+}
+
+/* ------------------------------------------------------------- the controller (pad_pc.c) */
+void portVitaReadPad(PADStatus* s) {
+    static const struct { unsigned vita; unsigned short gc; } map[] = {
+        {SCE_CTRL_CROSS, PAD_BUTTON_A}, {SCE_CTRL_CIRCLE, PAD_BUTTON_B}, {SCE_CTRL_SQUARE, PAD_BUTTON_X},
+        {SCE_CTRL_TRIANGLE, PAD_BUTTON_Y}, {SCE_CTRL_START, PAD_BUTTON_START}, {SCE_CTRL_SELECT, PAD_TRIGGER_Z},
+        {SCE_CTRL_UP, PAD_BUTTON_UP}, {SCE_CTRL_DOWN, PAD_BUTTON_DOWN}, {SCE_CTRL_LEFT, PAD_BUTTON_LEFT},
+        {SCE_CTRL_RIGHT, PAD_BUTTON_RIGHT}, {SCE_CTRL_LTRIGGER, PAD_TRIGGER_L}, {SCE_CTRL_RTRIGGER, PAD_TRIGGER_R}};
+    const unsigned quit = SCE_CTRL_START | SCE_CTRL_SELECT | SCE_CTRL_LTRIGGER | SCE_CTRL_RTRIGGER;
+    SceCtrlData c;
+    unsigned i;
+    memset(&c, 0, sizeof c);
+    c.lx = c.ly = c.rx = c.ry = 128;
+    sceCtrlPeekBufferPositive(0, &c, 1);
+    if ((c.buttons & quit) == quit) {
+        printf("[vita] closed with the buttons\n");
+        fflush(stdout);
+        sceKernelExitProcess(0);
+    }
+    for (i = 0; i < sizeof map / sizeof map[0]; i++) {
+        if (c.buttons & map[i].vita) {
+            s->button |= map[i].gc;
+        }
+    }
+    s->stickX = (s8)(c.lx - 128);
+    s->stickY = (s8)(127 - c.ly);
+    s->substickX = (s8)(c.rx - 128);
+    s->substickY = (s8)(127 - c.ry);
+    s->triggerLeft = c.buttons & SCE_CTRL_LTRIGGER ? 255 : 0;
+    s->triggerRight = c.buttons & SCE_CTRL_RTRIGGER ? 255 : 0;
+}
+
+/* ------------------------------------------------------------- the disc image: the first .ciso, .iso or .gcm of the folder */
+static int findDisc(char* out, size_t size) {
+    static const char* const kinds[] = {".ciso", ".iso", ".gcm"};
+    unsigned k;
+    for (k = 0; k < sizeof kinds / sizeof kinds[0]; k++) {
+        DIR* d = opendir(DATA);
+        struct dirent* e;
+        if (d == NULL) {
+            return 0;
+        }
+        while ((e = readdir(d)) != NULL) {
+            const size_t n = strlen(e->d_name), m = strlen(kinds[k]);
+            if (n > m && strcasecmp(e->d_name + n - m, kinds[k]) == 0) {
+                snprintf(out, size, DATA "/%s", e->d_name);
+                closedir(d);
+                return 1;
+            }
+        }
+        closedir(d);
+    }
+    return 0;
+}
+
+/* ux0:data/ttyd/env.txt: Paper Cut's own test switches, one NAME=value a line (docs/TESTING.md there) */
+static void readEnv(void) {
+    char text[256];
+    FILE* f = fopen(DATA "/env.txt", "r");
+    if (f == NULL) {
+        return;
+    }
+    while (fgets(text, sizeof text, f) != NULL) {
+        char* eq = strchr(text, '=');
+        text[strcspn(text, "\r\n")] = '\0';
+        if (eq != NULL && text[0] != '#') {
+            *eq = '\0';
+            setenv(text, eq + 1, 1);
+            printf("[vita] env: %s=%s\n", text, eq + 1);
+        }
+    }
+    fclose(f);
+}
+
+static void stop(const char* what) {
+    printf("[vita] %s\n", what);
+    fflush(stdout);
+    sStage = what;
+    for (;;) {
+        SceCtrlData c;
+        sceCtrlPeekBufferPositive(0, &c, 1);
+        if (c.buttons & SCE_CTRL_START) {
+            sceKernelExitProcess(0);
+        }
+        sceKernelDelayThread(50 * 1000);
+    }
+}
+
+int main(void) {
+    static char disc[512];
+    char* argv[3] = {(char*)"ttyd", disc, NULL};
+    char why[64];
+    SceUID t;
+    int rc;
+    mkdir("ux0:data", 0777);
+    mkdir(DATA, 0777);
+    logStart();
+    scePowerSetArmClockFrequency(444);
+    scePowerSetBusClockFrequency(222);
+    scePowerSetGpuClockFrequency(222);
+    scePowerSetGpuXbarClockFrequency(166);
+    sceCtrlSetSamplingMode(SCE_CTRL_MODE_ANALOG_WIDE);
+    screenInit();
+    printf("[vita] Paper Mario TTYD for the PS Vita, test 1 (%s), main at %p\n", PORT_GAME_ID, (void*)main);
+    t = sceKernelCreateThread("ttyd_status", statusThread, 0x10000100 + 10, 0x10000, 0, SCE_KERNEL_CPU_MASK_USER_2, NULL);
+    if (t >= 0) {
+        sceKernelStartThread(t, 0, NULL);
+    }
+    if (!findDisc(disc, sizeof disc)) {
+        stop("no .ciso, .iso or .gcm in " DATA " (Start closes)");
+    }
+    printf("[vita] disc image: %s\n", disc);
+    setenv("TTYD_USER_DIR", DATA, 1);
+    setenv("TTYD_TRACE", "1", 0);
+    setenv("TTYD_NO_CRASH_HANDLER", "1", 0); /* the console writes its own dump */
+    readEnv();
+    sStage = "reading the disc";
+    sFrameStart = 0;
+    sStage = "running";
+    rc = ttyd_headless_main(2, argv);
+    snprintf(why, sizeof why, "the game stopped (%d): see the log. Start closes", rc);
+    stop(why);
+    return 0;
+}
