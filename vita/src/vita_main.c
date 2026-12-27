@@ -9,6 +9,7 @@
 #include <malloc.h>
 #include <sys/stat.h>
 #include <unistd.h>
+#include <psp2/io/stat.h>
 #include <psp2/ctrl.h>
 #include <psp2/display.h>
 #include <psp2/kernel/processmgr.h>
@@ -24,7 +25,7 @@
 #define DATA "ux0:data/ttyd"
 
 unsigned int _pthread_stack_default_user = 512 * 1024;
-int _newlib_heap_size_user = 256 * 1024 * 1024;
+int _newlib_heap_size_user = 192 * 1024 * 1024;
 unsigned int sceUserMainThreadStackSize = 4 * 1024 * 1024;
 
 int ttyd_headless_main(int argc, char** argv);
@@ -65,6 +66,7 @@ int __wrap_pthread_create(pthread_t* t, const pthread_attr_t* a, void* (*f)(void
 /* ------------------------------------------------------------- the screen */
 enum { W = 960, H = 544, STRIDE = 960, COLS = W / 8, ROWS = H / 16 };
 static unsigned* sFb;
+static SceUID sFbBlock = -1;
 
 static void screenInit(void) {
     SceUID m = sceKernelAllocMemBlock("ttyd_screen", SCE_KERNEL_MEMBLOCK_TYPE_USER_CDRAM_RW, 2 * 1024 * 1024 + 256 * 1024, NULL);
@@ -73,6 +75,7 @@ static void screenInit(void) {
     if (m < 0 || sceKernelGetMemBlockBase(m, &p) < 0) {
         return;
     }
+    sFbBlock = m;
     sFb = (unsigned*)p;
     memset(sFb, 0, STRIDE * H * 4);
     memset(&fb, 0, sizeof fb);
@@ -109,7 +112,14 @@ static void line(int row, unsigned color, const char* format, ...) {
 
 /* ------------------------------------------------------------- the log: stdout and stderr, and its last lines on the screen */
 static void logStart(void) {
-    rename(DATA "/ttyd.log", DATA "/ttyd-previous.log");
+    /* each start begins clean: nothing of an earlier run is left to be mistaken for this one */
+    static const char* const old[] = {"ttyd.log", "ttyd-errors.log", "ttyd-previous.log", "discover.txt"};
+    char path[128];
+    unsigned i;
+    for (i = 0; i < sizeof old / sizeof *old; i++) {
+        snprintf(path, sizeof path, DATA "/%s", old[i]);
+        remove(path);
+    }
     freopen(DATA "/ttyd.log", "w", stdout);
     setvbuf(stdout, NULL, _IOLBF, 4096);
     freopen(DATA "/ttyd-errors.log", "w", stderr);
@@ -137,6 +147,11 @@ void portVitaFrameBegin(void) {
     sFrameStart = sceKernelGetProcessTimeWide();
 }
 
+static volatile int sPicture; /* the game draws: the screen is its own */
+void portVitaPicture(void) { sPicture = 1; }
+
+void portGxTimes(unsigned* endUs, unsigned* waitUs); /* vita/gx/gx_aurora.cpp */
+
 static int statusThread(SceSize size, void* arg) {
     static const char* const seqs[] = {"logo", "title", "game", "map change", "battle", "game over", "load"};
     unsigned last = 0, tick = 0;
@@ -146,21 +161,28 @@ static int statusThread(SceSize size, void* arg) {
         const struct mallinfo mi = mallinfo();
         const unsigned now = sFrames, n = now - last, busy = sBusyUs, worst = sWorstUs;
         const int seq = now != 0 ? seqGetSeq() : -1;
+        unsigned gxEnd = 0, gxWait = 0;
+        portGxTimes(&gxEnd, &gxWait);
         sBusyUs = 0;
         sWorstUs = 0;
         last = now;
-        line(1, 0xff60d0ffu, " Paper Mario: The Thousand-Year Door for the PS Vita");
-        line(2, 0xffb0b0b0u, " Test 2: the game runs, nothing of it is drawn or heard yet. Log: " DATA "/ttyd.log");
-        line(4, 0xffffffffu, " State: %s", sStage);
-        line(5, 0xffffffffu, " Game frames: %u (%u in the last second)", now, n);
-        line(6, 0xffffffffu, " Processor time per game frame: %u.%02u ms, the longest %u.%02u ms", n ? busy / n / 1000 : 0,
-             n ? busy / n % 1000 / 10 : 0, worst / 1000, worst % 1000 / 10);
-        line(7, 0xffffffffu, " Sequence: %d (%s)", seq, seq >= 0 && seq < (int)(sizeof seqs / sizeof seqs[0]) ? seqs[seq] : "-");
-        line(8, 0xffffffffu, " Memory: %u KB in use of %u KB", (unsigned)mi.uordblks / 1024, _newlib_heap_size_user / 1024);
-        line(10, 0xffb0b0b0u, " The buttons reach the game. Start + Select + L + R closes it.");
+        if (!sPicture) {
+            line(1, 0xff60d0ffu, " Paper Mario: The Thousand-Year Door for the PS Vita");
+            line(2, 0xffb0b0b0u, " Test 3: starting (the first picture can take a while). Log: " DATA "/ttyd.log");
+            line(4, 0xffffffffu, " State: %s", sStage);
+            line(5, 0xffffffffu, " Game frames: %u (%u in the last second)", now, n);
+            line(6, 0xffffffffu, " Processor time per game frame: %u.%02u ms, the longest %u.%02u ms", n ? busy / n / 1000 : 0,
+                 n ? busy / n % 1000 / 10 : 0, worst / 1000, worst % 1000 / 10);
+            line(7, 0xffffffffu, " Sequence: %d (%s)", seq, seq >= 0 && seq < (int)(sizeof seqs / sizeof seqs[0]) ? seqs[seq] : "-");
+            line(8, 0xffffffffu, " Memory: %u KB in use of %u KB", (unsigned)mi.uordblks / 1024, _newlib_heap_size_user / 1024);
+            line(10, 0xffb0b0b0u, " The buttons reach the game. Start + Select + L + R closes it.");
+        } else if (sFb != NULL && now > 120) { /* (shown no more) */
+            sFb = NULL;
+            sceKernelFreeMemBlock(sFbBlock);
+        }
         if (++tick % 5 == 0) {
-            printf("[vita] frame %u, %u a second, %u us of processor per frame, longest %u us, sequence %d, heap %u KB\n", now, n,
-                   n ? busy / n : 0, worst, seq, (unsigned)mi.uordblks / 1024);
+            printf("[vita] frame %u, %u a second, %u us of processor per frame, longest %u us (end of the drawing %u, wait for the GPU %u), sequence %d, heap %u KB\n", now, n,
+                   n ? busy / n : 0, worst, n ? gxEnd / n : 0, n ? gxWait / n : 0, seq, (unsigned)mi.uordblks / 1024);
             fflush(stdout);
         }
         sceKernelDelayThread(1000 * 1000);
@@ -308,7 +330,7 @@ int main(void) {
     scePowerSetGpuXbarClockFrequency(166);
     sceCtrlSetSamplingMode(SCE_CTRL_MODE_ANALOG_WIDE);
     screenInit();
-    printf("[vita] Paper Mario TTYD for the PS Vita, test 2 (%s), main at %p\n", PORT_GAME_ID, (void*)main);
+    printf("[vita] Paper Mario TTYD for the PS Vita, test 3 (%s), main at %p\n", PORT_GAME_ID, (void*)main);
     t = sceKernelCreateThread("ttyd_status", statusThread, 0x10000100 + 10, 0x10000, 0, SCE_KERNEL_CPU_MASK_USER_2, NULL);
     if (t >= 0) {
         sceKernelStartThread(t, 0, NULL);
@@ -326,6 +348,13 @@ int main(void) {
     setenv("TTYD_TRACE", "1", 0);
     setenv("TTYD_NO_CRASH_HANDLER", "1", 0); /* the console writes its own dump */
     readEnv();
+    {
+        SceIoStat st;
+        if (sceIoGetstat("ur0:data/libshacccg.suprx", &st) < 0 && sceIoGetstat("ur0:data/external/libshacccg.suprx", &st) < 0) {
+            stop("libshacccg.suprx is missing in ur0:data (the shader compiler: see the README). Start closes");
+        }
+    }
+    sceIoMkdir(DATA "/shaders", 0777);
     sStage = "reading the disc";
     sFrameStart = 0;
     sStage = "running";

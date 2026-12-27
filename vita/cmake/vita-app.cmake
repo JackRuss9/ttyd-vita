@@ -10,6 +10,9 @@ set_property(SOURCE ${CMAKE_SOURCE_DIR}/port/src/headless/main_headless.c APPEND
 target_link_options(ttyd PRIVATE -Wl,-u,pthread_cancel -Wl,-q -Wl,--gc-sections -Wl,-z,nocopyreloc -Wl,--wrap=pthread_create)
 target_link_libraries(ttyd PRIVATE SceDisplay_stub SceCtrl_stub ScePower_stub SceNet_stub SceNetCtl_stub SceRtc_stub
     SceSysmem_stub SceKernelThreadMgr_stub SceProcessmgr_stub SceIofilemgr_stub pthread m)
+if(TTYD_GX_AURORA_DIR)
+    include(${_v}/cmake/gx-vita.cmake)
+endif()
 set(_out ${CMAKE_BINARY_DIR}/ttyd-vita)
 set(_art ${_v}/livearea-default)
 if(TTYD_VERSION STREQUAL "G8MP01")
@@ -22,7 +25,7 @@ endif()
 add_custom_command(OUTPUT ${_out}.vpk
     COMMAND ${VITASDK}/bin/vita-elf-create $<TARGET_FILE:ttyd> ${_out}.velf
     COMMAND ${VITASDK}/bin/vita-make-fself -c ${_out}.velf ${_out}.self
-    COMMAND ${VITASDK}/bin/vita-mksfoex -s TITLE_ID=${_id} -s APP_VER=00.02 -d ATTRIBUTE2=12
+    COMMAND ${VITASDK}/bin/vita-mksfoex -s TITLE_ID=${_id} -s APP_VER=00.03 -d ATTRIBUTE2=12
         "Paper Mario TTYD" ${_out}.sfo
     COMMAND ${VITASDK}/bin/vita-pack-vpk -s ${_out}.sfo -b ${_out}.self
         -a ${_art}/icon0.png=sce_sys/icon0.png -a ${_art}/bg.png=sce_sys/livearea/contents/bg.png

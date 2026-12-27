@@ -1,0 +1,258 @@
+diff --git a/aurora-main/include/dolphin/gx/GXAurora.h b/aurora-main/include/dolphin/gx/GXAurora.h
+index 1c69fa7..aaf4741 100644
+--- a/aurora-main/include/dolphin/gx/GXAurora.h
++++ b/aurora-main/include/dolphin/gx/GXAurora.h
+@@ -2,6 +2,7 @@
+ #define DOLPHIN_GXAURORA_H
+ 
+ #include <dolphin/types.h>
++#include <stdbool.h>
+ 
+ #if __cplusplus
+ extern "C" {
+diff --git a/aurora-main/lib/dolphin/gx/GXGeometry.cpp b/aurora-main/lib/dolphin/gx/GXGeometry.cpp
+index 45c84c4..6f7b4ea 100644
+--- a/aurora-main/lib/dolphin/gx/GXGeometry.cpp
++++ b/aurora-main/lib/dolphin/gx/GXGeometry.cpp
+@@ -297,10 +297,10 @@ u8 g_vitaArrayValid[16];
+ // The array's base (GX_LOAD_AURORA_ARRAYBASE) and stride (CP), in one write (03.84; it was eight).
+ static void write_array(u32 cpIdx, const void* data, u32 size, u8 stride, bool le) {
+   const u16 sub = static_cast<u16>(GX_LOAD_AURORA_ARRAYBASE | cpIdx);
+-  const u32 address = static_cast<u32>(reinterpret_cast<uintptr_t>(data));
+-  static_assert(sizeof(void*) == 4);
++  const u64 whole = static_cast<u64>(reinterpret_cast<uintptr_t>(data));
++  const u32 address = static_cast<u32>(whole), high = static_cast<u32>(whole >> 32);
+   const u8 packet[22] = {GX_LOAD_AURORA, u8(sub >> 8), u8(sub),
+-                         0, 0, 0, 0, u8(address >> 24), u8(address >> 16), u8(address >> 8), u8(address),
++                         u8(high >> 24), u8(high >> 16), u8(high >> 8), u8(high), u8(address >> 24), u8(address >> 16), u8(address >> 8), u8(address),
+                          u8(size >> 24), u8(size >> 16), u8(size >> 8), u8(size), u8(le ? 1 : 0),
+                          0x08, u8(CP_REG_ARRAYSTRIDE_ID | cpIdx), 0, 0, 0, stride};
+   GX_WRITE_DATA(packet, sizeof packet);
+diff --git a/aurora-main/lib/dolphin/gx/GXTransform.cpp b/aurora-main/lib/dolphin/gx/GXTransform.cpp
+index 7633ec8..0d6325a 100644
+--- a/aurora-main/lib/dolphin/gx/GXTransform.cpp
++++ b/aurora-main/lib/dolphin/gx/GXTransform.cpp
+@@ -114,6 +114,8 @@ void GXLoadTexMtxImm(const void* mtx_, u32 id, GXTexMtxType type) {
+   }
+ }
+ 
++static f32 sZOffset = 0.0f, sZScale = 1.6777215e7f; // GXSetZScaleOffset
++
+ void GXSetViewport(float left, float top, float width, float height, float nearZ, float farZ) {
+   GXSetViewportJitter(left, top, width, height, nearZ, farZ, 1);
+ }
+@@ -137,10 +139,10 @@ void GXSetViewportJitter(float left, float top, float width, float height, float
+   // GX viewport origins and scissor coordinates share a 342-pixel hardware bias.
+   ox = 342.0f + (left + width / 2.0f);
+   oy = 342.0f + (top + height / 2.0f);
+-  zmin = 1.6777215e7f * nearZ;
+-  zmax = 1.6777215e7f * farZ;
++  zmin = sZScale * nearZ;
++  zmax = sZScale * farZ;
+   sz = zmax - zmin;
+-  oz = zmax;
++  oz = zmax + sZOffset;
+ 
+   __gx->vpLeft = left;
+   __gx->vpTop = top;
+@@ -191,21 +193,11 @@ void GXProject(f32 x, f32 y, f32 z, const f32 mtx[3][4], const f32* pm, const f3
+ // TODO GXLoadNrmMtxImm3x3
+ // TODO GXLoadNrmMtxIndx3x3
+ // TODO GXLoadTexMtxIndx
++// ttyd-vita: as the SDK, the viewport's depth range is sent again with them.
+ void GXSetZScaleOffset(f32 scale, f32 offset) {
+-  if (aurora::gx::fifo::threaded()) aurora::gx::fifo::drain();
+-  g_gxState.zScale = scale;
+-  g_gxState.zOffset = offset;
+-  constexpr f32 z24Scale = 16777215.0f;
+-  const f32 sz = z24Scale * offset;
+-  const f32 oz = 1.0f + z24Scale * scale;
+-
+-  GX_WRITE_U8(0x10);
+-  GX_WRITE_U32(0x101c);
+-  GX_WRITE_F32(sz);
+-  GX_WRITE_U8(0x10);
+-  GX_WRITE_U32(0x101f);
+-  GX_WRITE_F32(oz);
+-  __gx->bpSent = 0;
++  sZOffset = offset * 1.6777215e7f;
++  sZScale = 1.0f + scale * 1.6777214e7f;
++  GXSetViewportJitter(__gx->vpLeft, __gx->vpTop, __gx->vpWd, __gx->vpHt, __gx->vpNearz, __gx->vpFarz, 1);
+ }
+ 
+ void GXSetScissorBoxOffset(s32 x_off, s32 y_off) {
+diff --git a/aurora-main/lib/gfx/common.cpp b/aurora-main/lib/gfx/common.cpp
+index c39194b..b20d4cc 100644
+--- a/aurora-main/lib/gfx/common.cpp
++++ b/aurora-main/lib/gfx/common.cpp
+@@ -76,10 +76,10 @@ struct Command {
+   } data;
+ };
+ } // namespace aurora::gfx
+-#ifdef TWW_GXM_RUNTIME_SHADERS
+-namespace aurora::gxm { extern int g_vitaPhase; }
+ extern "C" int aurora_vita_clear_depth_first;
+ int aurora_vita_clear_depth_first = 1; // 03.47 vita_menu.cpp CLEAR DEPTH FIRST
++#ifdef TWW_GXM_RUNTIME_SHADERS
++namespace aurora::gxm { extern int g_vitaPhase; }
+ #endif
+ 
+ void aurora_set_guest_write_hooks(AuroraGuestWriteGenerationCallback generation, AuroraGuestWriteNotifyCallback notify) {
+@@ -336,9 +336,7 @@ static void recycle_render_passes(std::vector<RenderPass>& passes) noexcept {
+ struct SealedFrameData {
+   depth_peek::FrameMapping depthMapping;
+   bool skipDraws = false;
+-#ifdef TWW_GXM_RUNTIME_SHADERS
+   bool frameEnd = false; // 03.90: not a batch split, and the next frame clears the EFB
+-#endif
+   DebugFrameData debug;
+   std::vector<RenderPass> passes;
+ 
+diff --git a/aurora-main/lib/gx/gx.cpp b/aurora-main/lib/gx/gx.cpp
+index 57dabc5..70370ae 100644
+--- a/aurora-main/lib/gx/gx.cpp
++++ b/aurora-main/lib/gx/gx.cpp
+@@ -1406,6 +1406,17 @@ void evict_copy_texture(const void* dest) noexcept {
+   }
+ }
+ 
++// ttyd-vita: the game copied the memory of an EFB copy elsewhere (GXAliasCopyTex): the same picture is there too.
++void alias_copy_texture(const void* src, const void* dest) noexcept {
++  const auto it = g_gxState.copyTextures.find(src);
++  if (it == g_gxState.copyTextures.end() || !it->second)
++    return;
++  auto ref = it->second;
++  evict_copy_texture(dest);
++  g_gxState.copyTextures.insert_or_assign(dest, ref);
++  mark_copy_texture_cache_changed();
++}
++
+ static void mark_copy_texture_cache_changed() noexcept {
+   bump_texture_state();
+   ++s_copyTextureStateRevision;
+diff --git a/aurora-main/lib/gx/shader.cpp b/aurora-main/lib/gx/shader.cpp
+index 7243aa4..b8ee63c 100644
+--- a/aurora-main/lib/gx/shader.cpp
++++ b/aurora-main/lib/gx/shader.cpp
+@@ -2912,7 +2912,7 @@ void main() {{{4}
+   // 02.90: the sky's programs (phase 1) go to the log whole, to design fixed sky shaders.
+   // 03.07: the sky dump is off (the sources are known; vita-sky-shaders.txt is no longer written).
+   // Instead, only the programs named here (the costly ones of the Gohma capture: the boss, two
+-  // full-screen 2D passes and the lava particles) go to ux0:data/tww/vita-shader-dump.txt, once.
++  // full-screen 2D passes and the lava particles) go to ux0:data/ttyd/vita-shader-dump.txt, once.
+   // 03.11: off as well (the Gohma programs are known: JPA particles); nothing is written.
+   // 03.54: on again for the two programs that GPU PROFILE PROGRAMS (03.53) found costly:
+   // GX_Shader_bf025a13 (clipped: ~15 ms less at sea, ~25 ms in Dragon Roost) and
+@@ -2926,13 +2926,13 @@ void main() {{{4}
+       if (h32 != kVitaDumpHashes[i] || (dumped & (1u << i)))
+         continue;
+       dumped |= 1u << i;
+-      if (FILE* f = std::fopen("ux0:data/tww/vita-shader-dump.txt", "a")) {
++      if (FILE* f = std::fopen("ux0:data/ttyd/vita-shader-dump.txt", "a")) {
+         std::fprintf(f, "===== shader hash=%llx phase=%d =====\n--- vertex ---\n%s\n--- fragment ---\n%s\n",
+                      static_cast<unsigned long long>(hash), int(fifo::g_vitaDirtyPhase), vertexSource.c_str(),
+                      fragmentSource.c_str());
+         std::fclose(f);
+       }
+-      Log.warn("vita-shader-dump hash={:x} written to ux0:data/tww/vita-shader-dump.txt", hash);
++      Log.warn("vita-shader-dump hash={:x} written to ux0:data/ttyd/vita-shader-dump.txt", hash);
+     }
+   }
+   // 02.73: the first float-indirect programs (fire of the Ganondorf story) go to the log whole,
+diff --git a/aurora-main/lib/gx/vita_zones.hpp b/aurora-main/lib/gx/vita_zones.hpp
+index 04a802d..d7f1be0 100644
+--- a/aurora-main/lib/gx/vita_zones.hpp
++++ b/aurora-main/lib/gx/vita_zones.hpp
+@@ -2,14 +2,14 @@
+ // tww-vita 04.00 WORKER SAMPLES: what the GX worker is doing, for a thread of the host that looks
+ // a thousand times a second (vita_samples.cpp). A mark is two loads and two stores, where the clock
+ // of CPU PROFILE costs 0.7 us a reading and is read several times a draw.
+-#ifdef __vita__
+-extern "C" volatile unsigned aurora_vita_zone;
+ enum VitaZoneId : unsigned {
+   VZ_IDLE, VZ_DISPATCH, VZ_BP, VZ_CP, VZ_XF, VZ_NATIVE_XF, VZ_TEXOBJ, VZ_AURORA, VZ_REPLAY, VZ_PATCH,
+   VZ_PREPARED, VZ_ARRAYS, VZ_PIPE_MEMO, VZ_PIPE_FILL, VZ_PIPE_FIND, VZ_PIPE_MISS, VZ_TEXTURES, VZ_BIND,
+   VZ_UNIFORMS, VZ_RECORD, VZ_GX_DRAW, VZ_QUADS, VZ_QUAD_VERTS, VZ_IMMEDIATE, VZ_TASK, VZ_SPLIT, VZ_CULL,
+   VZ_LOCK, VZ_COUNT
+ };
++#ifdef __vita__
++extern "C" volatile unsigned aurora_vita_zone;
+ struct VitaZone {
+   unsigned prev;
+   explicit VitaZone(unsigned id) noexcept : prev(aurora_vita_zone) { aurora_vita_zone = id; }
+diff --git a/aurora-main/lib/gxm/device.cpp b/aurora-main/lib/gxm/device.cpp
+index 71fa8b5..80dc241 100644
+--- a/aurora-main/lib/gxm/device.cpp
++++ b/aurora-main/lib/gxm/device.cpp
+@@ -1263,7 +1263,7 @@ extern "C" void aurora_vita_patcher_usage(unsigned* out) {
+ // 03.60 SHADER DICTIONARY (vita_menu.cpp): per fragment shader (source hash) the draws, the pixels it
+ // shades (GXM visibility test) and the instructions of its compiled fragment program, so the shaders
+ // worth a fixed replacement are the ones with the most pixels x instructions. The source of the
+-// costly ones goes once to ux0:data/tww/vita-shader-dict.txt.
++// costly ones goes once to ux0:data/ttyd/vita-shader-dict.txt.
+ // 03.61: the 03.60 layout (1024 test indices) crashed the GPU at sea. Now the vitaGL layout: 128
+ // indices (512 bytes a core), lent to the shaders drawn in the window and taken back from the idle
+ // ones; a shader without an index is counted (draws) but not measured, with the test off.
+@@ -1460,7 +1460,7 @@ extern "C" void aurora_vita_shader_dictionary_step(void (*sink)(const char*), un
+       continue;
+     e.dumped = true;
+     if (file < 0)
+-      file = sceIoOpen("ux0:data/tww/vita-shader-dict.txt", SCE_O_WRONLY | SCE_O_CREAT | SCE_O_APPEND, 0666);
++      file = sceIoOpen("ux0:data/ttyd/vita-shader-dict.txt", SCE_O_WRONLY | SCE_O_CREAT | SCE_O_APPEND, 0666);
+     if (file < 0)
+       break;
+     std::snprintf(line, sizeof line, "===== %016llx %s instr=%u secondary=%u discard=%d kpix/f=%.1f draws/f=%.1f =====\n",
+diff --git a/aurora-main/lib/gxm/runtime_shader.cpp b/aurora-main/lib/gxm/runtime_shader.cpp
+index a7396f8..291fb32 100644
+--- a/aurora-main/lib/gxm/runtime_shader.cpp
++++ b/aurora-main/lib/gxm/runtime_shader.cpp
+@@ -48,7 +48,7 @@ namespace {
+ Module ShaderLog("aurora::gxm::shader");
+ char compilerError[384];
+ std::atomic<bool> g_compilerBroken{false}; // 02.28: set after "fatal internal error"
+-constexpr const char* Directory = "ux0:/data/tww/shaders";
++constexpr const char* Directory = "ux0:/data/ttyd/shaders";
+ struct UtilityShader {
+   uint64_t key;
+   RuntimeShaderStage stage;
+diff --git a/aurora-main/lib/gxm/vita_gpucap.cpp b/aurora-main/lib/gxm/vita_gpucap.cpp
+index 27f9e9d..2c40aae 100644
+--- a/aurora-main/lib/gxm/vita_gpucap.cpp
++++ b/aurora-main/lib/gxm/vita_gpucap.cpp
+@@ -1,3 +1,12 @@
++#if !__has_include(<psp2_gpuprof.h>)
++// ttyd-vita: built without the GPU profiler.
++extern "C" int aurora_vita_gpucap_enabled;
++int aurora_vita_gpucap_enabled = 0;
++extern "C" void aurora_vita_gpucap_init();
++extern "C" void aurora_vita_gpucap_draw(int, const char*, const void*, const void*);
++void aurora_vita_gpucap_init() {}
++void aurora_vita_gpucap_draw(int, const char*, const void*, const void*) {}
++#else
+ // 02.99 GPU HW PROFILE: hardware GPU captures through psp2-cex-gpues4-prof
+ // (github.com/shoui520/psp2-cex-gpues4-prof, MIT; kernel plugin psp2_gpuprof.skprx).
+ //
+@@ -8,7 +17,7 @@
+ // presentation, a capture of CaptureFrames frames starts: GXM calls, draw labels (the
+ // game's painter phase, e.g. "sky", "opa_bg", "xlu"), fragment shader names (the native
+ // program label) and hardware diagnostic samples from a sampler thread. Then it is
+-// written to ux0:data/tww/gpucap-N.csv for tools/analyze.py, which ranks passes, draws
++// written to ux0:data/ttyd/gpucap-N.csv for tools/analyze.py, which ranks passes, draws
+ // and shaders by fragment time and shows stall signals (texture, cache, ...).
+ //
+ // While a capture records, precomputed draws are off (the analyzer rejects them).
+@@ -261,7 +270,7 @@ struct Pending {
+ int writer_main(SceSize, void* arg) {
+   auto* pending = *static_cast<Pending**>(arg);
+   char path[64];
+-  std::snprintf(path, sizeof path, "ux0:data/tww/gpucap-%u.csv", pending->index);
++  std::snprintf(path, sizeof path, "ux0:data/ttyd/gpucap-%u.csv", pending->index);
+   const uint64_t start = sceKernelGetSystemTimeWide();
+   FILE* file = std::fopen(path, "w");
+   if (!file)
+@@ -455,3 +464,5 @@ extern "C" void aurora_vita_gpucap_draw(int phase, const char* shader, const voi
+     psp2GpuProfShaderName(&g_labels, now, 2, uintptr_t(patcher), uintptr_t(fragment), shader);
+   }
+ }
++
++#endif

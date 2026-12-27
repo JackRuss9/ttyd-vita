@@ -8,7 +8,7 @@
 - `-Wl,-u,pthread_cancel`: sin ese símbolo libstdc++ cree que el programa no tiene hilos y `std::thread` lanza una excepción (prueba 1 en consola).
 
 ## Memoria
-- Programa: 16 MB de código, 8 de datos y 34 de bss. Memoria del juego: 64 MB. Montón: 256 MB (necesita ATTRIBUTE2=12).
+- Programa: 16 MB de código, 8 de datos y 34 de bss. Memoria del juego: 64 MB. Montón: 192 MB (necesita ATTRIBUTE2=12).
 
 ## Direcciones
 - Los guiones distinguen punteros de variables por el valor: un puntero por encima de 0xEFE82080 (-270000000) se toma por variable.
@@ -19,7 +19,20 @@
   (`rsh_02`, `rsh_05_b/c`, `rsh_06_b/c`, `tik_09/10/14`, los escenarios `stg_*`) no son mapas del juego: con 64 bits tampoco.
 - Un tercio de los mapas con `-fsanitize=alignment`: ninguna lectura de 4 bytes desalineada.
 
+## Consola
+- Prueba 2 (sin dibujar): 60 fotogramas por segundo; procesador por fotograma 1,6 ms en los logos, 10-15 ms en las escenas de la
+  demo (picos de 25), 2,5 ms en el título; montón de 92 MB.
+
+## Imagen
+- Plataforma "headless" de Paper Cut + el renderizador de tww-vita (Aurora de mh3-wii con `aurora-gxm.patch` de allí y
+  `patches/aurora-ttyd.patch` de aquí). `TTYD_GX_AURORA_DIR` es su carpeta `aurora-main`, `TTYD_GX_AURORA_BUILD` la de su
+  compilación (los pasos de `scripts/build.sh` de tww-vita) y `TTYD_VITASHARK` la de vitaShaRK. Solo se usan sus cabeceras de GX.
+- El puente está en `vita/gx`. Los VI* de Aurora se renombran (`gx-glue.cmake`): solo sirven para el tamaño de la imagen.
+- `GXSetZScaleOffset` de Aurora dejaba toda la profundidad en un valor: no se veía ningún mapa. Corregido como en el SDK.
+- En PC, `vita/cmake/gx-pc.cmake` enlaza el mismo renderizador con OpenGL ES: `TTYD_GX_SHOTS=N` guarda uno de cada N fotogramas.
+- Sin hacer: la caja de lo dibujado (`GXReadBoundingBox` da el recorte entero), `GXPeekARGB`, 16:9, los arreglos de dibujo que
+  Paper Cut solo activa con `TTYD_BACKEND_AURORA`.
+
 ## Siguiente
-1. Tiempo de procesador por fotograma en consola (lo dice la pantalla de la prueba 1).
-2. Imagen: Paper Cut usa Aurora, como tww-vita; su renderizador GXM es `patches/aurora-gxm.patch` allí.
-3. Sonido, mando, guardado, ajustes.
+1. Ver la imagen en consola y su velocidad (hay salto de dibujado en Paper Cut: `TTYD_TEST_UNDRAWN`).
+2. Sonido, guardado, ajustes.
