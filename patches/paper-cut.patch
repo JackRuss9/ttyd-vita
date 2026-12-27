@@ -367,6 +367,21 @@ index e02ae69e..3eb17404 100644
 +void GXAliasCopyTex(const void* src, const void* dest);
 +#endif
  #endif
+diff --git a/port/include/port/gx_arrays.h b/port/include/port/gx_arrays.h
+index 3f474515..ad797d4a 100644
+--- a/port/include/port/gx_arrays.h
++++ b/port/include/port/gx_arrays.h
+@@ -46,6 +46,10 @@ void portGXForgetRange(const void* lo, const void* hi);
+  * endianness never comes from a stale range over freed memory. */
+ int portGXIsDiscData(const void* data);
+ 
++/* ttyd-vita: 1: the features of the PC port that no menu here can turn on (a second player, other games' characters, online
++ * play, its windows...) are not asked every frame. 0 on the PC port itself, and with $TTYD_NO_LEAN. */
++int portLean(void);
++
+ #ifdef __cplusplus
+ }
+ #endif
 diff --git a/port/include/port/sleep_anims.h b/port/include/port/sleep_anims.h
 index 7483ad94..8b74a326 100644
 --- a/port/include/port/sleep_anims.h
@@ -524,6 +539,28 @@ index d03bc0f4..547af2ea 100644
      if (a > b) { /* mirrored: the copy is too */
          t = a;
          a = b;
+diff --git a/port/src/common/coop_camera_pc.c b/port/src/common/coop_camera_pc.c
+index 4bd126ae..4b0dd110 100644
+--- a/port/src/common/coop_camera_pc.c
++++ b/port/src/common/coop_camera_pc.c
+@@ -42,6 +42,7 @@
+ #include <stdio.h>
+ #include <stdlib.h>
+ #include <string.h>
++int portLean(void); /* port/gx_arrays.h */
+ 
+ #define PAN_MAX 150.0f     /* units the target may move from Mario toward the group */
+ #define ZOOM_MAX 0.25f     /* the camera's distance: at most a quarter more */
+@@ -484,6 +485,9 @@ int portSplitScreenPoint(int view, const Vec* world, Vec* screen) {
+ }
+ 
+ void portCoopCamera(float* x, float* y, float* z, int followY) {
++    if (portLean()) {
++        return;
++    }
+     float want[3] = {0.0f, 0.0f, 0.0f}, zoomWant = 0.0f;
+     int mode = MODE_NONE, k;
+     if (gp == NULL || gp->inBattle) {
 diff --git a/port/src/common/discover_pc.c b/port/src/common/discover_pc.c
 index b5baccde..aa79d360 100644
 --- a/port/src/common/discover_pc.c
@@ -602,6 +639,38 @@ index 3b200ffd..e0e6539d 100644
  #ifdef _WIN32
      wchar_t* w = path != NULL ? widen(path) : NULL;
      int ok;
+diff --git a/port/src/common/fun_pc.c b/port/src/common/fun_pc.c
+index 912b47a9..6694e815 100644
+--- a/port/src/common/fun_pc.c
++++ b/port/src/common/fun_pc.c
+@@ -18,6 +18,7 @@
+ #include <stdio.h>
+ #include <stdlib.h>
+ #include <string.h>
++int portLean(void); /* port/gx_arrays.h */
+ 
+ /* (NULL: chaos mode's only, no setting) */
+ static const char* const kKeys[PORT_FUN_COUNT] = {"fun_big_heads", "fun_moon_gravity", NULL, "fun_spin",
+@@ -195,6 +196,9 @@ static const HeadEntry* heads(const AnimationPoseData* data) {
+ }
+ 
+ int portFunHeadScale(const void* poseData, int groupId, float* scale, float pivot[3]) {
++    if (portLean()) {
++        return 0;
++    }
+     const AnimationPoseData* data = poseData;
+     const HeadEntry* e;
+     int i;
+@@ -282,6 +286,9 @@ static const CoolRow* sCoolRow;
+ static Mtx sCoolMtx;
+ 
+ void portFunCoolMark(const void* poseData, int groupId, MtxPtr m) {
++    if (portLean()) {
++        return;
++    }
+     const AnimationPoseData* data = poseData;
+     const CoolEntry* e;
+     if (data == NULL || !portFunOn(PORT_FUN_COOL)) {
 diff --git a/port/src/common/gameplus2_pc.c b/port/src/common/gameplus2_pc.c
 index 9ce91530..9fcd05f1 100644
 --- a/port/src/common/gameplus2_pc.c
@@ -620,7 +689,7 @@ index 9ce91530..9fcd05f1 100644
      const int percent = portApNativeOption(PORT_AP_OPT_EXP_PERCENT);
      if (percent != 100 && percent >= 0) {
 diff --git a/port/src/common/gx_arrays_pc.c b/port/src/common/gx_arrays_pc.c
-index 3d8fccfd..576297fe 100644
+index 3d8fccfd..cde4d5c6 100644
 --- a/port/src/common/gx_arrays_pc.c
 +++ b/port/src/common/gx_arrays_pc.c
 @@ -34,6 +34,39 @@ static unsigned int sBlobTop; /* slots in use or since freed */
@@ -803,7 +872,7 @@ index 3d8fccfd..576297fe 100644
      const uint8_t* p = (const uint8_t*)data;
      unsigned int i;
      *size = 0;
-@@ -243,3 +315,32 @@ int portGXArrayInfo(const void* data, unsigned int* size, int* le) {
+@@ -243,3 +315,44 @@ int portGXArrayInfo(const void* data, unsigned int* size, int* le) {
      }
      return 0;
  }
@@ -836,6 +905,18 @@ index 3d8fccfd..576297fe 100644
 +    *le = k->le;
 +    return k->found;
 +}
++
++int portLean(void) {
++    static int on = -1;
++    if (on < 0) {
++#ifdef TTYD_GX_AURORA
++        on = getenv("TTYD_NO_LEAN") == NULL;
++#else
++        on = getenv("TTYD_LEAN") != NULL;
++#endif
++    }
++    return on;
++}
 diff --git a/port/src/common/ledge_drops_pc.c b/port/src/common/ledge_drops_pc.c
 index 43e1b152..247c0720 100644
 --- a/port/src/common/ledge_drops_pc.c
@@ -859,10 +940,28 @@ index 43e1b152..247c0720 100644
                 k->hit->joint != NULL && k->hit->joint->name != NULL ? k->hit->joint->name : "?");
      }
 diff --git a/port/src/common/luigi_model_pc.c b/port/src/common/luigi_model_pc.c
-index 476366c1..9051b528 100644
+index 476366c1..86aa974c 100644
 --- a/port/src/common/luigi_model_pc.c
 +++ b/port/src/common/luigi_model_pc.c
-@@ -1087,11 +1087,21 @@ void portLuigiModelInit(void) {
+@@ -23,6 +23,7 @@
+ #include "port/superluigi.h"
+ #include "port/char_pack.h"
+ #include "port/mods.h"
++int portLean(void); /* port/gx_arrays.h */
+ 
+ #include <dolphin/dvd.h>
+ #include <stdint.h>
+@@ -978,6 +979,9 @@ static int friendsPass(int apply) {
+    his O_2 is an authored clip in the friends' pack, the eyes reshaped by their own corners) */
+ int portLuigiGroupScale(const void* poseData, const void* posNow, int animId, int groupId, float* scale,
+                         float pivot[3]) {
++    if (portLean()) {
++        return 0;
++    }
+     (void)poseData, (void)posNow, (void)animId, (void)groupId, (void)scale, (void)pivot;
+     return 0;
+ }
+@@ -1087,11 +1091,21 @@ void portLuigiModelInit(void) {
      size_t k, made = 0;
  
      sDiscReady = 1;
@@ -884,17 +983,86 @@ index 476366c1..9051b528 100644
      costumeBackMake();
      /* $TTYD_LUIGI_DISC: the disc's models as they are (side-by-side checks) */
      if (getenv("TTYD_LUIGI_DISC") != NULL) {
+diff --git a/port/src/common/luigi_pc.c b/port/src/common/luigi_pc.c
+index 2e3180d1..24f507ea 100644
+--- a/port/src/common/luigi_pc.c
++++ b/port/src/common/luigi_pc.c
+@@ -48,6 +48,7 @@
+ #include "port/snapheap.h"
+ #endif
+ #include "port/translations.h"
++int portLean(void); /* port/gx_arrays.h */
+ 
+ /* Who stands in for Mario (Enhancements "Play as", the setting playable_luigi:
+  * 0 Mario, 1 Luigi, 2 Peach, 3 Bowser; docs/PLAY_AS.md), and the character
+@@ -657,6 +658,9 @@ static int standIn(int slot, int chr, int poseId, int allowed) {
+ }
+ 
+ void portLuigiUpdate(int where, int poseId, int allowed) {
++    if (portLean()) {
++        return;
++    }
+     /* (versus: Luigi's side's unit is always Luigi) */
+     const int chr = where == PORT_LUIGI_VERSUS ? PORT_PLAY_AS_LUIGI : lookPick();
+     const int base = portPickBase(chr);
+@@ -910,6 +914,10 @@ static int thrownDraw(int poseId, Mtx mtx, int xluMode) {
+ /* paper shadows and paper physics (port/include/port/paper.h) around the draw */
+ void portLuigiDrawMtx(int poseId, Mtx mtx, int xluMode, float rotY, float scale) {
+     Mtx moved;
++    if (portLean()) {
++        animPoseDrawMtx(poseId, mtx, xluMode, rotY, scale);
++        return;
++    }
+     if (portPm64BowVeilDefer(poseId, mtx, xluMode, rotY, scale)) {
+         return; /* (Mario see-through under Bow: drawn with the translucent things, pm64_field_pc.c) */
+     }
+@@ -2595,6 +2603,9 @@ static const char* toMario(const char* anim, const char* file, int* model) {
+ }
+ 
+ void portLuigiNpcUpdate(int poseId) {
++    if (portLean()) {
++        return;
++    }
+     AnimationPose* src;
+     AnimationPose* dst;
+     const char* anim;
+diff --git a/port/src/common/peach_hair_pc.c b/port/src/common/peach_hair_pc.c
+index 86276a25..7b79e867 100644
+--- a/port/src/common/peach_hair_pc.c
++++ b/port/src/common/peach_hair_pc.c
+@@ -11,6 +11,7 @@
+ #include "port/remake_3d.h"
+ #include "port/settings.h"
+ #include "driver/animdrv.h"
++int portLean(void); /* port/gx_arrays.h */
+ 
+ static int* setting(void) {
+     static int* sOn;
+@@ -300,6 +301,9 @@ const char* portPeachHairAlias(void* pose, const void* file, const char* name) {
+ }
+ 
+ void portPeachHairPose(int poseId, void* posePtr, const void* file) {
++    if (portLean()) {
++        return;
++    }
+     const AnimationPoseData* d = (const AnimationPoseData*)file;
+     AnimationPose* pose = (AnimationPose*)posePtr;
+     HairModel* m = model(d);
 diff --git a/port/src/common/pm64_models_pc.c b/port/src/common/pm64_models_pc.c
-index 0a176be2..a57e9947 100644
+index 0a176be2..56301604 100644
 --- a/port/src/common/pm64_models_pc.c
 +++ b/port/src/common/pm64_models_pc.c
-@@ -1996,6 +1996,17 @@ static const void* shellTex(const PortBoxTex* t) {
+@@ -1996,6 +1996,21 @@ static const void* shellTex(const PortBoxTex* t) {
      return out;
  }
  
 +/* whether any draw could get another texture below (the texture of each draw is worked out for it) */
++int portLean(void); /* port/gx_arrays.h */
 +int portPm64ShapeTexOn(void) {
 +    int s;
++    if (portLean()) {
++        return 0;
++    }
 +    for (s = 0; s < STANDS; s++) {
 +        if (sStand[s].pose1 != 0 || sShell[s].pose1 != 0) {
 +            return 1;
@@ -906,6 +1074,76 @@ index 0a176be2..a57e9947 100644
  int portPm64ShapeTex(const void* pose, int shapeId, int texCount, const void* boxTex) {
      const PortBoxTex* t = (const PortBoxTex*)boxTex;
      int s, k;
+diff --git a/port/src/common/remake_3d_pc.c b/port/src/common/remake_3d_pc.c
+index 6567d7f0..59492fe7 100644
+--- a/port/src/common/remake_3d_pc.c
++++ b/port/src/common/remake_3d_pc.c
+@@ -530,7 +530,11 @@ int portRemakeCenterCurtainDrawn(int reset) {
+     return was;
+ }
+ 
++int portLean(void); /* port/gx_arrays.h */
+ int portRemakeModelDraw(int poseId, float (*matrix)[4], int xluMode, float rotY, float scale) {
++    if (portLean()) {
++        return 0;
++    }
+     int drawn;
+     const AnimationPoseData* pd;
+     if (sKeepDrawing) {
+diff --git a/port/src/common/remake_sfx_pc.c b/port/src/common/remake_sfx_pc.c
+index a3f11cf7..14712bd7 100644
+--- a/port/src/common/remake_sfx_pc.c
++++ b/port/src/common/remake_sfx_pc.c
+@@ -2,6 +2,7 @@
+  * archive in place of the game's sound effects, slot by slot, as pm64_sfx_pc.c does for Paper Mario 64's. */
+ #include "port/remake_sfx.h"
+ #include "port/remake_names.h"
++int portLean(void); /* port/gx_arrays.h */
+ 
+ #include "port/audio_mix.h"
+ #include "port/bg_write.h"
+@@ -2410,6 +2411,9 @@ static void playsFrame(void) {
+ static volatile int sLimitOn; /* (the final limiter on: game thread, a frame's; read by the mixer) */
+ 
+ void portRemakeSfxFrame(void) {
++    if (portLean()) {
++        return;
++    }
+     int i, ended[SLOTS], endedIndex[SLOTS], endedLearned[SLOTS], endedCount = 0;
+     float endedPeak[SLOTS], endedMatch[SLOTS];
+     double endedRms[SLOTS];
+diff --git a/port/src/common/second_player_pc.c b/port/src/common/second_player_pc.c
+index bb33f9e6..05f104af 100644
+--- a/port/src/common/second_player_pc.c
++++ b/port/src/common/second_player_pc.c
+@@ -108,6 +108,7 @@
+ #include <stdio.h>
+ #include <stdlib.h>
+ #include <string.h>
++int portLean(void); /* port/gx_arrays.h */
+ 
+ f32 partySetTargetSpd(PartyEntry* party, f32 spd);        /* party_move.c */
+ EventEntry* mobjRunEvent(MapObjectEntry* entry, EvtWord* eventCode); /* mobjdrv.c */
+@@ -3545,6 +3546,9 @@ static void hopPose(PartyEntry* party) {
+ /* party_move.c, a party member's walk mode standing or walking: 1 when its
+  * player moves it this frame (in place of following Mario) */
+ int portCoopPartnerWalk(PartyEntry* party) {
++    if (portLean()) {
++        return 0;
++    }
+     MarioWork* mario;
+     Helper* help;
+     float mag, out;
+@@ -4017,6 +4021,9 @@ int portCoopFirstStrikeSeat(void) {
+ /* fbatEncountCheck, after the game's own checks: an enemy touching another player's character
+  * (the touch as the game measures Mario's, with its filters) starts the battle as a plain contact */
+ NpcEntry* portCoopFieldTouch(NpcEntry* found, void* kind) {
++    if (portLean()) {
++        return found;
++    }
+     PartyEntry* chars[NOTICED_MAX];
+     int who[NOTICED_MAX];
+     NpcWork* nw;
 diff --git a/port/src/common/sleep_faces_pc.c b/port/src/common/sleep_faces_pc.c
 index 6bf2fd7e..984e984b 100644
 --- a/port/src/common/sleep_faces_pc.c
@@ -974,6 +1212,47 @@ index e7c69296..848b117f 100644
      if (bind(s, (struct sockaddr*)&a6, sizeof(a6)) != 0 || listen(s, 4) != 0) {
          ssLog("net: can't listen on port %d", S.port);
          closeSocket(s);
+diff --git a/port/src/common/trace_pc.c b/port/src/common/trace_pc.c
+index b5208b28..0758ba33 100644
+--- a/port/src/common/trace_pc.c
++++ b/port/src/common/trace_pc.c
+@@ -40,6 +40,7 @@
+ #include "port/hud.h"
+ #include "port/spm.h"
+ #include "port/superluigi.h" /* $TTYD_LUIGI_JOINED, _RANK, _WORN */
++int portLean(void); /* port/gx_arrays.h */
+ 
+ /* $TTYD_TRACE=2: every running script, where it is and what it calls. */
+ static void traceEvents(u32 frame) {
+@@ -543,11 +544,14 @@ void portTraceFrame(u32 frame) {
+     portStallStage("the game's frame (its scripts, the field, the draw; the online steps say their own)");
+     warpFrame(frame);
+     portStoryTestEventFrame(); /* $TTYD_EVENT: from the title, as $TTYD_MAP */
++    /* (what a setting turns on or puts back: a look twice a second is enough where no menu changes them) */
++    if (!portLean() || frame % 30 == 0) {
+     portGameplusFrame();
+     portChaosFrame();    /* chaos mode's timer and effects (port/toggles.h) */
+     portPracticeFrame(); /* the speedrun timer, achievements */
+     portMapEditsLiveFrame(); /* a room setting changed in the room: applied at once (port/map_edits.h) */
+     portLedgeDropsFrame();   /* Remake rules' ledge drops: railing walls lowered or put back (port/ledge_drops.h) */
++    }
+     portPromptAuditFrame();  /* $TTYD_PROMPT_AUDIT (port/prompt_check.h) */
+     portRemakeLookFrame();   /* the live remake toggle's flip at a safe frame, its notice (port/remake_toggle.h) */
+     portRemakeMusicFrame();  /* the remake's soundtrack chosen with none of it to play: why (port/remake_music.h) */
+diff --git a/port/src/common/ui_kit_pc.c b/port/src/common/ui_kit_pc.c
+index beb90d81..e8b01caf 100644
+--- a/port/src/common/ui_kit_pc.c
++++ b/port/src/common/ui_kit_pc.c
+@@ -2503,6 +2503,9 @@ void portUiKitFrame(void) {
+     for (i = 0; i < sPass.count && sNext.count < MAX_ITEMS; i++) {
+         sNext.items[sNext.count++] = sPass.items[i]; /* the last ImGui pass's posts, again */
+     }
++    if (sNext.count == 0 && sCur.count == 0 && sGone.count == 0 && sGroupCount == 0) {
++        return; /* (nothing up: the lists below are 140 KB each, and were copied every frame) */
++    }
+     {
+         static UiList prev; /* (static: too big for the stack) */
+         prev = sCur;
 diff --git a/port/src/headless/gx/gx_bbox_pc.c b/port/src/headless/gx/gx_bbox_pc.c
 index 3283a7cb..fdd45669 100644
 --- a/port/src/headless/gx/gx_bbox_pc.c
@@ -1518,7 +1797,7 @@ index bf2895ae..ac0fba16 100644
      do {                            \
          f32 _x = (x);               \
 diff --git a/src/driver/animdrv.c b/src/driver/animdrv.c
-index 9b1210f3..644de3eb 100644
+index 9b1210f3..a32d1669 100644
 --- a/src/driver/animdrv.c
 +++ b/src/driver/animdrv.c
 @@ -54,6 +54,7 @@ static int portWalkTraceOn(void) {
@@ -1576,7 +1855,175 @@ index 9b1210f3..644de3eb 100644
      wp->paperTexMode0 = 1;
      wp->paperTexMode1 = 1;
      initTestHeap();
-@@ -6526,7 +6537,7 @@ static void materialProc(s32 shapeId, s32 xluStage) {
+@@ -5721,6 +5732,34 @@ static void pushGXModelMtx_JointNode__(AnimPoseNode* node, f32 sx, f32 sy, f32 s
+  * Pushes the modelling matrix of a plain transform node onto the modelling stack:
+  * translation, rotation and scale about their pivot points, building only the parts that are not identity.
+  */
++#ifdef TARGET_PC
++/* C_MTXRotRad with the last angles' sines kept: a room's idle characters turn the same joints by the same angles */
++static void animSinCos(f32 rad, f32* sinA, f32* cosA) {
++    static struct {
++        u32 bits;
++        f32 s, c;
++        BOOL used;
++    } sKept[512];
++    u32 b, h;
++    memcpy(&b, &rad, 4);
++    h = b * 2654435761u >> 23;
++    if (!sKept[h].used || sKept[h].bits != b) {
++        sKept[h].s = sinf(rad);
++        sKept[h].c = cosf(rad);
++        sKept[h].bits = b;
++        sKept[h].used = TRUE;
++    }
++    *sinA = sKept[h].s;
++    *cosA = sKept[h].c;
++}
++static void animRotRad(Mtx m, char axis, f32 rad) {
++    f32 sinA, cosA;
++    animSinCos(rad, &sinA, &cosA);
++    PSMTXRotTrig(m, axis, sinA, cosA);
++}
++#else
++#define animRotRad PSMTXRotRad
++#endif
+ static void pushGXModelMtx_TransformNode__(AnimPoseNode* node) {
+     Mtx trans, scale, rot, tmp;
+     Mtx sc1, sc2, sc3;
+@@ -5758,6 +5797,72 @@ static void pushGXModelMtx_TransformNode__(AnimPoseNode* node) {
+     sty = node->scaleTranslation.y;
+     stz = node->scaleTranslation.z;
+ 
++#ifdef TARGET_PC
++    {
++        /* the same product, its terms written out (each sum in the order the matrices below give it): seven matrices
++         * for each joint of each character */
++        f32 r[3][3] = {{1.0f, 0.0f, 0.0f}, {0.0f, 1.0f, 0.0f}, {0.0f, 0.0f, 1.0f}};
++        f32 p3[3] = {0.0f, 0.0f, 0.0f}, q[3] = {0.0f, 0.0f, 0.0f};
++        const BOOL scaled = sx != 1.0f || sy != 1.0f || sz != 1.0f;
++        int k;
++        if (rz || ry || rx) {
++            if (!ry && !rx) {
++                f32 sn, cs;
++                animSinCos(0.017453292f * rz, &sn, &cs);
++                r[0][0] = cs, r[0][1] = -sn, r[1][0] = sn, r[1][1] = cs;
++            } else {
++                BOOL any = FALSE;
++                if (rz) {
++                    animRotRad(rot, 'z', 0.017453292f * rz);
++                    any = TRUE;
++                }
++                if (ry) {
++                    animRotRad(any ? tmp : rot, 'y', 0.017453292f * ry);
++                    if (any) {
++                        PSMTXConcat(rot, tmp, rot);
++                    }
++                    any = TRUE;
++                }
++                if (rx) {
++                    animRotRad(any ? tmp : rot, 'x', 0.017453292f * rx);
++                    if (any) {
++                        PSMTXConcat(rot, tmp, rot);
++                    }
++                }
++                for (k = 0; k < 3; k++) {
++                    r[k][0] = rot[k][0], r[k][1] = rot[k][1], r[k][2] = rot[k][2];
++                }
++            }
++            if (rcx != 0.0f || rcy != 0.0f || rcz != 0.0f) {
++                const f32 c[3] = {rcx, rcy, rcz}, t[3] = {rtx, rty, rtz};
++                for (k = 0; k < 3; k++) {
++                    p3[k] = r[k][0] * -rcx + r[k][1] * -rcy + r[k][2] * -rcz + (c[k] + t[k]);
++                }
++            }
++        } else if (rcx != 0.0f || rcy != 0.0f || rcz != 0.0f) {
++            p3[0] = rtx, p3[1] = rty, p3[2] = rtz;
++        }
++        if (scx != 0.0f || scy != 0.0f || scz != 0.0f) {
++            if (scaled) {
++                q[0] = sx * -scx + (scx + stx);
++                q[1] = sy * -scy + (scy + sty);
++                q[2] = sz * -scz + (scz + stz);
++            } else {
++                q[0] = stx, q[1] = sty, q[2] = stz;
++            }
++        }
++        for (k = 0; k < 3; k++) {
++            tmp[k][0] = r[k][0] * sx;
++            tmp[k][1] = r[k][1] * sy;
++            tmp[k][2] = r[k][2] * sz;
++            tmp[k][3] = r[k][0] * q[0] + r[k][1] * q[1] + r[k][2] * q[2] + (p3[k] + (k == 0 ? tx : k == 1 ? ty : tz));
++        }
++        g_modeling_mtx_lv++;
++        g_modeling_mtx = &g_modeling_mtx_stack[g_modeling_mtx_lv];
++        PSMTXConcat(g_modeling_mtx_stack[g_modeling_mtx_lv - 1], tmp, g_modeling_mtx_stack[g_modeling_mtx_lv]);
++        return;
++    }
++#endif
+     if (tx || ty || tz) {
+         PSMTXTrans(trans, tx, ty, tz);
+         flags |= 1;
+@@ -5781,17 +5886,17 @@ static void pushGXModelMtx_TransformNode__(AnimPoseNode* node) {
+     }
+     PSMTXIdentity(rot);
+     if (rz) {
+-        PSMTXRotRad(tmp, 'z', 0.017453292f * rz);
++        animRotRad(tmp, 'z', 0.017453292f * rz);
+         PSMTXConcat(rot, tmp, rot);
+         flags |= 4;
+     }
+     if (ry) {
+-        PSMTXRotRad(tmp, 'y', 0.017453292f * ry);
++        animRotRad(tmp, 'y', 0.017453292f * ry);
+         PSMTXConcat(rot, tmp, rot);
+         flags |= 4;
+     }
+     if (rx) {
+-        PSMTXRotRad(tmp, 'x', 0.017453292f * rx);
++        animRotRad(tmp, 'x', 0.017453292f * rx);
+         PSMTXConcat(rot, tmp, rot);
+         flags |= 4;
+     }
+@@ -5889,32 +5994,32 @@ static void pushGXModelMtx_JointNode__(AnimPoseNode* node, f32 sx, f32 sy, f32 s
+     }
+     PSMTXIdentity(rot);
+     if (r2z) {
+-        PSMTXRotRad(tmp, 'z', 0.017453292f * r2z);
++        animRotRad(tmp, 'z', 0.017453292f * r2z);
+         PSMTXConcat(rot, tmp, rot);
+         flags |= 8;
+     }
+     if (r2y) {
+-        PSMTXRotRad(tmp, 'y', 0.017453292f * r2y);
++        animRotRad(tmp, 'y', 0.017453292f * r2y);
+         PSMTXConcat(rot, tmp, rot);
+         flags |= 8;
+     }
+     if (r2x) {
+-        PSMTXRotRad(tmp, 'x', 0.017453292f * r2x);
++        animRotRad(tmp, 'x', 0.017453292f * r2x);
+         PSMTXConcat(rot, tmp, rot);
+         flags |= 8;
+     }
+     if (r1z) {
+-        PSMTXRotRad(tmp, 'z', 0.017453292f * r1z);
++        animRotRad(tmp, 'z', 0.017453292f * r1z);
+         PSMTXConcat(rot, tmp, rot);
+         flags |= 8;
+     }
+     if (r1y) {
+-        PSMTXRotRad(tmp, 'y', 0.017453292f * r1y);
++        animRotRad(tmp, 'y', 0.017453292f * r1y);
+         PSMTXConcat(rot, tmp, rot);
+         flags |= 8;
+     }
+     if (r1x) {
+-        PSMTXRotRad(tmp, 'x', 0.017453292f * r1x);
++        animRotRad(tmp, 'x', 0.017453292f * r1x);
+         PSMTXConcat(rot, tmp, rot);
+         flags |= 8;
+     }
+@@ -6526,7 +6631,7 @@ static void materialProc(s32 shapeId, s32 xluStage) {
                      mapSetMaterialTev(texCount, draw->drawMode, wp->curPose->materialFlag, *g_modeling_mtx);
  #ifdef TARGET_PC
                      /* PC port: a PM64 partner's model part drawn in its sprite's pixels (pm64_models_pc.c) */
@@ -1585,7 +2032,7 @@ index 9b1210f3..644de3eb 100644
                          PortBoxTex boxTex;
                          animBoxTexOf(draw, &boxTex);
                          portPm64ShapeTex(wp->curPose, shapeId, texCount, &boxTex);
-@@ -6713,6 +6724,28 @@ static void animBoxFan(MtxPtr camMtx, const PortBoxTex* tex, const Vec* posArr,
+@@ -6713,6 +6818,28 @@ static void animBoxFan(MtxPtr camMtx, const PortBoxTex* tex, const Vec* posArr,
  }
  #endif
  
@@ -1614,8 +2061,86 @@ index 9b1210f3..644de3eb 100644
  // I'm so sorry, whoever gets tasked with matching this function
  // note: I detect at least 8 inlined functions here, good luck finding the separation
  // FAKE: renderProc's per-draw pose-data read as an inline (the source notes "inlined function here"); its call-site temp gives the target wp/data register order
-@@ -6829,7 +6862,7 @@ static void renderProc(s32 shapeId, s32 unused) {
+@@ -6723,6 +6850,47 @@ static inline AnimationPoseData* rpCurData(void) {
+  * Draws shape shapeId of the current pose: points GX at the pose's evaluated vertex positions and normals
+  * and the file's colours and texture coordinates, then sends its polygons.
+  */
++#ifdef TARGET_PC
++/* The light, colours, fog and TEV of the last part drawn, when this one of the same pose has the very same: a character is
++ * ten or twenty parts, and each set all of it again. Nothing else draws between a pose's parts. $TTYD_NO_POSE_KEEP */
++#define ANIM_FLAGS_BY_PLACE /* (these take the part's own matrix, or draw with more) */ \
++    (MAPOBJ_FLAG_CHAR_SHADOW | MAPOBJ_FLAG_PROJ_TEXTURE | MAPOBJ_FLAG_DEPTH_SHADOW | MAPOBJ_FLAG_PROJ_SHADOW | \
++     MAPOBJ_FLAG_DEPTH_SHADOW_ADD | MAPOBJ_FLAG_CHARGE_SHINE | MAPOBJ_FLAG_TEV_CALLBACK_MASK | MAPOBJ_FLAG_HIGHLIGHT | \
++     MAPOBJ_FLAG_HIGHLIGHT_OBJ_COLOR)
++BOOL lightCheckCharaLight(void); /* driver/lightdrv.h */
++static struct {
++    BOOL kept, plain;
++    s32 texCount, drawMode;
++    s32 formats; /* of which count of texture coordinates the vertex formats are; -1: none yet */
++} sPoseMat;
++static void animMaterialNewPose(const AnimationPose* pose) {
++    static int on = -1;
++    const s32 light = pose->materialLightFlag;
++    const s32 one = light & (ANIM_MATERIAL_LIGHT_PAPER | ANIM_MATERIAL_LIGHT_PAPER_CRAFT | ANIM_MATERIAL_LIGHT_PAPER_NO_AMB);
++    if (on < 0) {
++        on = getenv("TTYD_NO_POSE_KEEP") == NULL;
++    }
++    sPoseMat.kept = FALSE;
++    sPoseMat.formats = -1;
++    sPoseMat.plain = on && (u32)pose->typeFlags == 0 && pose->dispCallback == NULL &&
++                     !(pose->flags & (ANIM_POSE_FLAG_TEX_OVERLAY | ANIM_POSE_FLAG_VIVIAN)) &&
++                     !(pose->materialFlag & ANIM_FLAGS_BY_PLACE) && (one & (one - 1)) == 0 &&
++                     !((light & ANIM_MATERIAL_LIGHT_CHARA) && lightCheckCharaLight());
++}
++static BOOL animMaterialSame(const AnimPoseShapeDraw* draw) {
++    if (!sPoseMat.plain || draw->drawMode < 0 || draw->drawMode > 4) {
++        sPoseMat.kept = FALSE;
++        return FALSE;
++    }
++    if (sPoseMat.kept && sPoseMat.texCount == draw->texCount && sPoseMat.drawMode == draw->drawMode) {
++        return TRUE;
++    }
++    sPoseMat.kept = TRUE;
++    sPoseMat.texCount = draw->texCount;
++    sPoseMat.drawMode = draw->drawMode;
++    return FALSE;
++}
++#endif
+ static void renderProc(s32 shapeId, s32 unused) {
+     AnimationPoseData* cd;
+     s32 texIndex;
+@@ -6812,14 +6980,24 @@ static void renderProc(s32 shapeId, s32 unused) {
+                 AnimDrawCallEntry* drawCall;
+                 texCount = draw->texCount;
+                 if ((u32)wp->curPose->disableDraw == 0) {
++#ifdef TARGET_PC
++                    const BOOL same = animMaterialSame(draw);
++                    if (!same) {
++#endif
+                     lightPos = (Vec){0.0f, 0.0f, 0.0f};
+                     MTXMultVec(*g_modeling_mtx, &lightPos, &lightPos);
+                     lightPos2 = lightPos;
+                     mapSetMaterialLight(wp->curPose->materialLightFlag, lightPos2);
++#ifdef TARGET_PC
++                    }
++#endif
+                     animSetMaterial_Texture(draw->texCount, draw->texDataIds, wp->curPoseData->texData,
+                                             wp->curPose->texAnimEntries, wp->curPoseData->texBindCount,
+                                             wp->curPoseData->texBinds,
+                                             &wp->textures[wp->files[wp->curPose->fileId].textureId]);
++#ifdef TARGET_PC
++                    if (!same) {
++#endif
+                     mapSetMaterialLastStageBlend(wp->curPose->materialFlag, wp->curPose->materialColor,
+                                                  wp->curPose->materialColor2);
+                     camera = camGetPtr(CAMERA_3D);
+@@ -6827,9 +7005,12 @@ static void renderProc(s32 shapeId, s32 unused) {
+                         mapSetMaterialFog();
+                     }
                      mapSetMaterialTev(texCount, draw->drawMode, wp->curPose->materialFlag, *g_modeling_mtx);
++#ifdef TARGET_PC
++                    }
++#endif
  #ifdef TARGET_PC
                      /* PC port: a PM64 partner's model part drawn in its sprite's pixels (pm64_models_pc.c) */
 -                    {
@@ -1623,9 +2148,50 @@ index 9b1210f3..644de3eb 100644
                          PortBoxTex boxTex;
                          animBoxTexOf(draw, &boxTex);
                          portPm64ShapeTex(wp->curPose, shapeId, texCount, &boxTex);
-@@ -6978,6 +7011,12 @@ static void renderProc(s32 shapeId, s32 unused) {
-                     GXSetVtxDesc(GX_VA_TEX0, GX_INDEX16);
-                     GXSetVtxAttrFmt(GX_VTXFMT0, GX_VA_TEX0, GX_TEX_ST, GX_F32, 0);
+@@ -6960,24 +7141,44 @@ static void renderProc(s32 shapeId, s32 unused) {
+                     posVtxPtr = (Vec*)((u8*)pose->vtxArrayPos + posVtxSize);
+                     nrmVtxPtr = (Vec*)((u8*)pose->vtxArrayNrm + nrmVtxSize);
+                 }
+-                GXClearVtxDesc();
+-                GXSetVtxDesc(GX_VA_POS, GX_INDEX16);
+-                GXSetVtxAttrFmt(GX_VTXFMT0, GX_VA_POS, GX_POS_XYZ, GX_F32, 0);
++#ifdef TARGET_PC
++                const BOOL formats = !sPoseMat.plain || sPoseMat.formats != tc2; /* (else as the part before set them) */
++                sPoseMat.formats = tc2;
++#else
++#define formats TRUE
++#endif
++                if (formats) {
++                    GXClearVtxDesc();
++                    GXSetVtxDesc(GX_VA_POS, GX_INDEX16);
++                    GXSetVtxAttrFmt(GX_VTXFMT0, GX_VA_POS, GX_POS_XYZ, GX_F32, 0);
++                }
+                 GXSetArray(GX_VA_POS, posVtxPtr, sizeof(Vec));
+-                GXSetVtxDesc(GX_VA_NRM, GX_INDEX16);
+-                GXSetVtxAttrFmt(GX_VTXFMT0, GX_VA_NRM, GX_NRM_XYZ, GX_F32, 0);
++                if (formats) {
++                    GXSetVtxDesc(GX_VA_NRM, GX_INDEX16);
++                    GXSetVtxAttrFmt(GX_VTXFMT0, GX_VA_NRM, GX_NRM_XYZ, GX_F32, 0);
++                }
+                 GXSetArray(GX_VA_NRM, nrmVtxPtr, sizeof(Vec));
+-                GXSetVtxDesc(GX_VA_CLR0, GX_INDEX16);
+-                GXSetVtxAttrFmt(GX_VTXFMT0, GX_VA_CLR0, GX_CLR_RGBA, GX_RGBA8, 0);
++                if (formats) {
++                    GXSetVtxDesc(GX_VA_CLR0, GX_INDEX16);
++                    GXSetVtxAttrFmt(GX_VTXFMT0, GX_VA_CLR0, GX_CLR_RGBA, GX_RGBA8, 0);
++                }
+ #ifdef TARGET_PC
+                 clr0VtxPtr = (GXColor*)((u8*)portUnitGreyColors(data->clr0VtxBuffer, (int)data->clr0Num) + clr0VtxSize);
+ #endif
+                 GXSetArray(GX_VA_CLR0, clr0VtxPtr, sizeof(GXColor));
+ 
+                 if (tc2 == 1) { // just use texIndex[0]
+-                    GXSetVtxDesc(GX_VA_TEX0, GX_INDEX16);
+-                    GXSetVtxAttrFmt(GX_VTXFMT0, GX_VA_TEX0, GX_TEX_ST, GX_F32, 0);
++                    if (formats) {
++                        GXSetVtxDesc(GX_VA_TEX0, GX_INDEX16);
++                        GXSetVtxAttrFmt(GX_VTXFMT0, GX_VA_TEX0, GX_TEX_ST, GX_F32, 0);
++                    }
                      GXSetArray(GX_VA_TEX0, texVtxIndices[texIds[0]], sizeof(f32) * 2);
 +#ifdef TTYD_GX_AURORA
 +                    if (animFansNative(wp->curPoseData, drawCall, drawCallCount, posFirstId, nrmFirstId, clr0FirstId, texIds[0],
@@ -1636,7 +2202,7 @@ index 9b1210f3..644de3eb 100644
                      for (j = 0; j < drawCallCount; j++, drawCall++) {
                          u16 *posIndexPtr, *nrmIndexPtr, *clr0IndexPtr, *texIndexPtr;
                          firstDrawId = drawCall->first;
-@@ -7005,6 +7044,11 @@ static void renderProc(s32 shapeId, s32 unused) {
+@@ -7005,6 +7206,11 @@ static void renderProc(s32 shapeId, s32 unused) {
                          GXSetVtxAttrFmt(GX_VTXFMT0, GX_VA_TEX0 + jj, GX_TEX_ST, GX_F32, 0);
                          GXSetArray(GX_VA_TEX0 + jj, texVtxIndices[texIds[tc2 - jj - 1]], sizeof(f32) * 2);
                      }
@@ -1648,7 +2214,17 @@ index 9b1210f3..644de3eb 100644
                      for (jj = 0; jj < drawCallCount; jj++, drawCall++) {
                          s32 fd2;
                          u16 cnt2;
-@@ -7887,7 +7931,7 @@ static void animPaperPoseDispSub(s32 unused, AnimationPose* arg) {
+@@ -7443,6 +7649,9 @@ void _animPoseDrawMtx(AnimationPose* pose, Mtx matrix, s32 xluMode, f32 rotY, f3
+     portAnimArrayRange(data->texVtxBuffer, data->texVtxNum * 2 * sizeof(f32));
+ #endif
+     GXInvalidateVtxCache();
++#ifdef TARGET_PC
++    animMaterialNewPose(pose);
++#endif
+     dispProc(-1, data->groupCount - 1, keyframeIdx, nextKeyframeIdx, keyframeBlend);
+ #ifdef TARGET_PC
+     /* Cool Mode: the glasses on the head dispProc kept, in the model's solid stages (1 and 2: flag 2 is
+@@ -7887,7 +8096,7 @@ static void animPaperPoseDispSub(s32 unused, AnimationPose* arg) {
  #endif
      scale *= 25.74f / (d->bboxMax.y - d->bboxMin.y);
      hh = 0.75f * DEMOGetRenderModeObj()->efbHeight;
@@ -1657,7 +2233,7 @@ index 9b1210f3..644de3eb 100644
      GXClearBoundingBox();
      MTXTrans(m, 0.0f, 0.25f * -(f32)DEMOGetRenderModeObj()->efbHeight - d->bboxMin.y * scale, 0.0f);
      flags = pose->flags;
-@@ -7922,7 +7966,7 @@ static void animPaperPoseDispSub(s32 unused, AnimationPose* arg) {
+@@ -7922,7 +8131,7 @@ static void animPaperPoseDispSub(s32 unused, AnimationPose* arg) {
  #ifdef TARGET_PC
      pose = arg;
  #endif
@@ -1666,7 +2242,7 @@ index 9b1210f3..644de3eb 100644
      GXReadBoundingBox(&left, &top, &right, &bottom);
  #ifdef TARGET_PC
      {
-@@ -8065,13 +8109,13 @@ int portAnimCaptureDraw(int poseId, const char* anim, f32 frame, int mirror, int
+@@ -8065,13 +8274,13 @@ int portAnimCaptureDraw(int poseId, const char* anim, f32 frame, int mirror, int
      pose->materialColor = (GXColor){0xFF, 0xFF, 0xFF, 0xFF};
      pose->materialColor2 = (GXColor){0xFF, 0xFF, 0xFF, 0xFF};
      pose->materialLightFlag = 0;
@@ -1682,7 +2258,7 @@ index 9b1210f3..644de3eb 100644
      GXReadBoundingBox(&left, &top, &right, &bottom);
      if (portPaperBoxEnd(&l2, &t2, &r2, &b2) && left <= right) {
          left = l2, top = t2, right = r2, bottom = b2;
-@@ -8161,7 +8205,7 @@ void animPoseDisp_MakeExtTexture(const char* group, const char* anim, f32 frame,
+@@ -8161,7 +8370,7 @@ void animPoseDisp_MakeExtTexture(const char* group, const char* anim, f32 frame,
  
      hw = 0.5f * DEMOGetRenderModeObj()->fbWidth;
      hh = 0.75f * DEMOGetRenderModeObj()->efbHeight;
@@ -1691,7 +2267,7 @@ index 9b1210f3..644de3eb 100644
      GXClearBoundingBox();
      MTXTrans(m, 0.0f, 0.25f * -(f32)DEMOGetRenderModeObj()->efbHeight, 0.0f);
      flags = pose->flags;
-@@ -8179,7 +8223,7 @@ void animPoseDisp_MakeExtTexture(const char* group, const char* anim, f32 frame,
+@@ -8179,7 +8388,7 @@ void animPoseDisp_MakeExtTexture(const char* group, const char* anim, f32 frame,
      pose->materialColor2 = col2;
      pose->flags = flags;
      pose->materialFlag = matFlag;
@@ -2327,10 +2903,20 @@ index 7937ac3c..575fe7b5 100644
  					 * pixels); the kept capture samples the same texture */
  					GXAliasCopyTex(buf->address, sh->data->address);
 diff --git a/src/driver/mapdrv.c b/src/driver/mapdrv.c
-index 8171e3b4..94441a9f 100644
+index 8171e3b4..cf4de254 100644
 --- a/src/driver/mapdrv.c
 +++ b/src/driver/mapdrv.c
-@@ -107,6 +107,18 @@ static void portMapRegisterVtxArrays(const MapVcdTable* vcd, const void* dat, u3
+@@ -1,6 +1,9 @@
+ // Map driver: loads map.dat (joints, materials, animations), builds the display lists, and animates,
+ // culls and draws the map objects.
+ #include "driver/mapdrv.h"
++#ifdef TARGET_PC
++static u32 sNamedGen; /* grows as maps come and go (mapGetMapObj) */
++#endif
+ #include "wide_x.h"
+ #include "pc_call.h"
+ #include "driver/animdrv.h"
+@@ -107,6 +110,18 @@ static void portMapRegisterVtxArrays(const MapVcdTable* vcd, const void* dat, u3
          portMapRegisterVtxArray(vcd->texCoords[i], 8, dat, datSize);
      }
  }
@@ -2349,10 +2935,23 @@ index 8171e3b4..94441a9f 100644
  #endif
  
  static void mapBuildTexture(MapObject* obj, TEXPalette* texture, void* table);
-@@ -1041,6 +1053,12 @@ found:
+@@ -586,6 +601,9 @@ static MapObject* mapEntry(MapFileJoint* joint, Mtx mtx, s32 index) {
+     u32 size;
+ 
+     wp->entries[index].numJoints = mapGetJoints(joint);
++#ifdef TARGET_PC
++    sNamedGen++;
++#endif
+     size = (((wp->entries[index].numJoints * sizeof(MapObject)) + 32) - 1) & ~(32 - 1);
+     wp->entries[index].objects = _mapAlloc(size);
+     memset(wp->entries[index].objects, 0, size);
+@@ -1041,6 +1059,15 @@ found:
   * the joint tree as map and hit objects (scaled x10), the map's lights and fog, the camera road (field only),
   * textures, bounding box corners, animation table and display lists.
   */
++#ifdef TARGET_PC
++static u32 sNamedGen;
++#endif
 +#ifdef TTYD_GX_AURORA
 +void portGxMapsChanged(void); /* vita/gx/gx_mesh.c */
 +void portGxMesh(const MapFileMesh* mesh);
@@ -2362,15 +2961,18 @@ index 8171e3b4..94441a9f 100644
  static void _mapLoad(MapWork* wp, BOOL group, const char* map) {
      MapFileInfo* info;
      u32 datSize, k;
-@@ -1109,6 +1127,7 @@ static void _mapLoad(MapWork* wp, BOOL group, const char* map) {
+@@ -1109,6 +1136,10 @@ static void _mapLoad(MapWork* wp, BOOL group, const char* map) {
      wp->entries[group].fogTable = portMapChunk(wp->entries[group].pcMap, "fog_table");
      wp->entries[group].materialNameTable = portMapChunk(wp->entries[group].pcMap, "material_name_table");
      wp->entries[group].vcdTable = portMapChunk(wp->entries[group].pcMap, "vcd_table");
 +    portGxMapsChanged();
++#ifdef TARGET_PC
++    sNamedGen++;
++#endif
      portMapRegisterVtxArrays(wp->entries[group].vcdTable, wp->entries[group].dat, wp->entries[group].datSize);
      if (info == NULL) {
          OSPanic(__FILE__, __LINE__, "map %s: bad map file (no information chunk)", map);
-@@ -1131,6 +1150,9 @@ static void _mapLoad(MapWork* wp, BOOL group, const char* map) {
+@@ -1131,6 +1162,9 @@ static void _mapLoad(MapWork* wp, BOOL group, const char* map) {
          MapWork* w;
          if (strcmp(info->version, "ver1.02") == 0) {
              wp->entries[group].flags |= MAPENT_FLAG_VER_1_02;
@@ -2380,23 +2982,29 @@ index 8171e3b4..94441a9f 100644
          } else {
              wp->entries[group].flags &= 0x7FFF;
          }
-@@ -1275,6 +1297,7 @@ void mapUnLoad(void) {
+@@ -1275,6 +1309,10 @@ void mapUnLoad(void) {
  
  #if VERSION >= VERSION_JP
      sysWaitDrawSync();
 +    portGxMapsChanged();
++#ifdef TARGET_PC
++    sNamedGen++;
++#endif
  #endif
  #ifdef TARGET_PC
      portRemakeMapUnLoad(); /* Remake maps: no room drawn until the next mapLoad (the title loads none) */
-@@ -1460,6 +1483,7 @@ void bmapUnLoad(void) {
+@@ -1460,6 +1498,10 @@ void bmapUnLoad(void) {
  
  #if VERSION >= VERSION_JP
      sysWaitDrawSync();
 +    portGxMapsChanged();
++#ifdef TARGET_PC
++    sNamedGen++;
++#endif
  #endif
  #ifdef TARGET_PC
      portRemakeStageEnd(); /* Remake maps: the battle's stage goes, the field's room comes back */
-@@ -2336,6 +2360,11 @@ static inline BOOL mapObjIsTranslucent(u32 flags, GXColor objColor, GXColor matC
+@@ -2336,6 +2378,11 @@ static inline BOOL mapObjIsTranslucent(u32 flags, GXColor objColor, GXColor matC
  /** Draws every packed display list of the mesh straight from the map file. */
  static inline void callPackedLists(MapFileMesh* mesh) {
      int j;
@@ -2408,7 +3016,7 @@ index 8171e3b4..94441a9f 100644
      for (j = 0; j < mesh->displayListCount; j++) {
          GXCallDisplayList((void*)mesh->displayLists.packedLists[j].offset, mesh->displayLists.packedLists[j].size);
      }
-@@ -2422,6 +2451,137 @@ u8 portRemakeMapMinAlpha(const MapFileJoint* jt) {
+@@ -2422,6 +2469,137 @@ u8 portRemakeMapMinAlpha(const MapFileJoint* jt) {
      return jt != NULL ? remakeMinAlpha(jt) : 0xFF;
  }
  #endif
@@ -2546,19 +3154,20 @@ index 8171e3b4..94441a9f 100644
  static void _mapDispMapObj(CameraId cam, MapObject* obj) {
      CameraEntry* camera;
      CameraEntry* cur;
-@@ -2443,6 +2603,11 @@ static void _mapDispMapObj(CameraId cam, MapObject* obj) {
+@@ -2443,6 +2621,12 @@ static void _mapDispMapObj(CameraId cam, MapObject* obj) {
      int remakeUnmark;
      int remakeGc;
  #endif
 +#if defined(TARGET_PC) && defined(TTYD_GX_AURORA)
-+    if (partOutOfView(cam, obj)) {
++    /* (a part on its own was looked at when it was queued, mapDisp) */
++    if (((obj->flags & (MAPOBJ_FLAG_GROUP | MAPOBJ_FLAG_IN_GROUP)) || obj->cameraId != CAMERA_3D) && partOutOfView(cam, obj)) {
 +        return;
 +    }
 +#endif
  #ifdef TARGET_PC
      /* tests: the draws that follow named by the part's joint (the lighting log, port/gxlog.h) */
      PORT_GXLOG_NAME(obj->joints != NULL ? obj->joints->name : NULL);
-@@ -2678,9 +2843,16 @@ static void _mapDispMapObj(CameraId cam, MapObject* obj) {
+@@ -2678,9 +2862,16 @@ static void _mapDispMapObj(CameraId cam, MapObject* obj) {
                      portRemakeDeferredGcPart();
                  }
  #endif
@@ -2575,7 +3184,7 @@ index 8171e3b4..94441a9f 100644
              }
  
          } else {
-@@ -2752,10 +2924,10 @@ static void mapDispMapGrp(CameraId cam, MapObject* obj) {
+@@ -2752,10 +2943,10 @@ static void mapDispMapGrp(CameraId cam, MapObject* obj) {
  static void mapDispMapObj_off(CameraId cam, MapObject* obj) {
      u16 left, top, right, bottom;
  
@@ -2588,7 +3197,7 @@ index 8171e3b4..94441a9f 100644
      GXReadBoundingBox(&left, &top, &right, &bottom);
      offscreenAddBoundingBox(obj->offscreenId, left, top, right, bottom);
  }
-@@ -2764,10 +2936,10 @@ static void mapDispMapObj_off(CameraId cam, MapObject* obj) {
+@@ -2764,10 +2955,10 @@ static void mapDispMapObj_off(CameraId cam, MapObject* obj) {
  static void mapDispMapGrp_off(CameraId cam, MapObject* obj) {
      u16 left, top, right, bottom;
  
@@ -2601,7 +3210,7 @@ index 8171e3b4..94441a9f 100644
      GXReadBoundingBox(&left, &top, &right, &bottom);
      offscreenAddBoundingBox(obj->offscreenId, left, top, right, bottom);
  }
-@@ -2860,19 +3032,19 @@ static void _mapDispMapGrp_NoMaterial(CameraId cam, MapObject* obj) {
+@@ -2860,19 +3051,19 @@ static void _mapDispMapGrp_NoMaterial(CameraId cam, MapObject* obj) {
   * draws the object untextured and stores the screen rectangle the GPU reports in obj->screenRect.
   */
  static void mapDispMapObj_bbox(CameraId cam, MapObject* obj) {
@@ -2625,7 +3234,46 @@ index 8171e3b4..94441a9f 100644
      GXReadBoundingBox(&obj->screenRect[0], &obj->screenRect[1], &obj->screenRect[2], &obj->screenRect[3]);
  }
  
-@@ -2951,6 +3123,11 @@ void mapDisp(void) {
+@@ -2897,6 +3088,38 @@ static inline BOOL mapClipTest(Vec* v) {
+ /* PC widescreen: WIDE_X widens the horizontal limit to the 16:9 view's edge */
+ #define MAP_CLIP_IN(v) ((v).z > -1.0f && (v).z < 0.0f && (v).x >= -WIDE_X(1.0f) && (v).x <= WIDE_X(1.0f) && (v).y >= -1.0f && (v).y <= 1.0f)
+ 
++#ifdef TARGET_PC
++/* the eight corners below, in their order and with their sums, in one place: called one by one for each part of the room */
++static BOOL mapCornerSeen(const Mtx m, const Mtx44 p, const MapFileJoint* joint) {
++    static const u8 kCorner[8] = {7, 0, 6, 5, 3, 4, 1, 2}; /* (1: the largest x, 2: y, 4: z) */
++    const f32 wide = WIDE_X(1.0f);
++    int i;
++    for (i = 0; i < 8; i++) {
++        const int c = kCorner[i];
++        Vec a, v;
++        f32 w;
++        a.x = c & 1 ? joint->bboxMax.x : joint->bboxMin.x;
++        a.y = c & 2 ? joint->bboxMax.y : joint->bboxMin.y;
++        a.z = c & 4 ? joint->bboxMax.z : joint->bboxMin.z;
++        v.x = m[0][0] * a.x + m[0][1] * a.y + m[0][2] * a.z + m[0][3];
++        v.y = m[1][0] * a.x + m[1][1] * a.y + m[1][2] * a.z + m[1][3];
++        v.z = m[2][0] * a.x + m[2][1] * a.y + m[2][2] * a.z + m[2][3];
++        if (c == 3) { /* (the game transforms this one twice) */
++            PSMTXMultVec((MtxPtr)m, &v, &v);
++        }
++        a.x = p[0][0] * v.x + p[0][1] * v.y + p[0][2] * v.z + p[0][3];
++        a.y = p[1][0] * v.x + p[1][1] * v.y + p[1][2] * v.z + p[1][3];
++        a.z = p[2][0] * v.x + p[2][1] * v.y + p[2][2] * v.z + p[2][3];
++        w = 1.0f / (p[3][0] * v.x + p[3][1] * v.y + p[3][2] * v.z + p[3][3]);
++        a.x *= w, a.y *= w, a.z *= w;
++        if (a.z > -1.0f && a.z < 0.0f && a.x >= -wide && a.x <= wide && a.y >= -1.0f && a.y <= 1.0f) {
++            return TRUE;
++        }
++    }
++    return FALSE;
++}
++#endif
++
+ /**
+  * Per-frame map draw from mariost: recalculates the object matrices, skips hidden, empty,
+  * group-member and fully transparent objects and those whose bounding box is out of view,
+@@ -2951,10 +3174,20 @@ void mapDisp(void) {
                  continue;
              if (!(obj->flags & MAPOBJ_FLAG_NO_BLEND2) && (entry->flags & MAPENT_FLAG_BLEND2) && entry->blend2.a == 0)
                  continue;
@@ -2637,7 +3285,24 @@ index 8171e3b4..94441a9f 100644
              PSMTXConcat(camera->view, obj->modelWorldMtx, mtx);
              if ((obj->flags & MAPOBJ_FLAG_BBOX_CULL) && !mapClipOffFlag) {
                  joint = obj->joints;
-@@ -3063,7 +3240,7 @@ void mapDisp(void) {
+                 clipped = FALSE;
++#ifdef TARGET_PC
++                if (mapCornerSeen(mtx, camera->projection, joint)) {
++                    goto vis;
++                }
++#else
+                 // the eight bounding-box corners, unrolled: the first one inside the view skips to `vis`
+                 v.x = joint->bboxMax.x;
+                 v.y = joint->bboxMax.y;
+@@ -3014,6 +3247,7 @@ void mapDisp(void) {
+                 PSMTX44MultVec(camera->projection, &v, &v);
+                 if (MAP_CLIP_IN(v))
+                     goto vis;
++#endif
+ #ifdef TARGET_PC
+                 /* split screen: what the other players' view sees is drawn too (port/split_screen.h) */
+                 if (portSplitScreenSeesBox(mtx, &joint->bboxMin, &joint->bboxMax))
+@@ -3063,7 +3297,7 @@ void mapDisp(void) {
  #ifdef TARGET_PC
      portRemakeMapDisp(); /* Remake maps: the remake room, when it stands in for this one */
  #endif
@@ -2646,7 +3311,7 @@ index 8171e3b4..94441a9f 100644
      portWideMapDrawn(); /* widescreen: the bars per camera angle (port/src/aurora/widescreen_aurora.c) */
  #endif
  }
-@@ -4148,7 +4325,11 @@ static void mapSetMaterial(MapObject* obj, void* material) {
+@@ -4148,7 +4382,11 @@ static void mapSetMaterial(MapObject* obj, void* material) {
      for (i = mat->samplerCount - 1; i >= 0; i--) {
          sampler = mat->samplers[i];
          wp = mapGetWork();
@@ -2658,7 +3323,7 @@ index 8171e3b4..94441a9f 100644
          desc = TEXGet(wp->entries[obj->groupIndex].tpl, k);
          if (desc->textureHeader->minLOD == desc->textureHeader->maxLOD) {
              mip = GX_FALSE;
-@@ -4159,6 +4340,9 @@ static void mapSetMaterial(MapObject* obj, void* material) {
+@@ -4159,6 +4397,9 @@ static void mapSetMaterial(MapObject* obj, void* material) {
                       (GXTexWrapMode)texwrap_tbl[sampler->wrapS], (GXTexWrapMode)texwrap_tbl[sampler->wrapT],
                       mip);
          GXInitTexObjLOD(&texObj, GX_LINEAR, GX_LINEAR, desc->textureHeader->minLOD, desc->textureHeader->maxLOD, desc->textureHeader->LODBias, GX_FALSE, desc->textureHeader->edgeLODEnable, GX_ANISO_1);
@@ -2668,7 +3333,7 @@ index 8171e3b4..94441a9f 100644
          GXLoadTexObj(&texObj, (GXTexMapID)texIdx);
          texIdx++;
      }
-@@ -4412,6 +4596,10 @@ static void mapSetPolygon(MapObject* obj, MapFileMesh* mesh) {
+@@ -4412,6 +4653,10 @@ static void mapSetPolygon(MapObject* obj, MapFileMesh* mesh) {
              GXSetVtxAttrFmt(GX_VTXFMT0, GX_VA_TEX0 + i, GX_TEX_ST, GX_S16, (u8)wp->entries[obj->groupIndex].vcdTable->texFrac[i]);
              GXSetArray(GX_VA_TEX0 + i, mesh->vcdTable->texCoords[i]->data, 4);
          }
@@ -2679,6 +3344,87 @@ index 8171e3b4..94441a9f 100644
          for (i = 0; i < mesh->displayListCount; i++) {
              GXCallDisplayList((void*)mesh->displayLists.packedLists[i].offset, mesh->displayLists.packedLists[i].size);
          }
+@@ -4524,6 +4769,21 @@ MapFileJoint* mapSearchDmdJoint(MapFileJoint* joint, const char* name) {
+     return mapSearchDmdJointSub2(joint, name, "|");
+ }
+ 
++#ifdef TARGET_PC
++static struct {
++    const MapWork* wp;
++    const MapObject* objects;
++    s32 count, at, joint;
++    u32 gen;
++} sNamed[64];
++static struct { /* names no part has (a shop's script looks for its other shelves) */
++    const MapWork* wp;
++    s32 count;
++    u32 gen;
++    char name[32];
++} sNotNamed[32];
++#endif
++
+ /**
+  * The map object of the active group whose joint is called name, or NULL;
+  * the lookup behind the map object script helpers.
+@@ -4534,20 +4794,58 @@ MapObject* mapGetMapObj(const char* name) { // 1:1
+     int j;
+     int i;
+     MapObject* object;
++#ifdef TARGET_PC
++    u32 h;
++#endif
+ 
+     wp = mapGetWork();
+     if (!name) {
+         return 0;
+     }
++#ifdef TARGET_PC
++    /* (scripts ask for the same few parts by name every frame: the last answer, if the part is still there) */
++    for (h = 2166136261u, i = 0; name[i] != 0; i++) {
++        h = (h ^ (u8)name[i]) * 16777619u;
++    }
++    h = (h ^ h >> 15) & 63;
++    if (sNamed[h].wp == wp && sNamed[h].gen == sNamedGen && sNamed[h].count == wp->entries[0].count &&
++        sNamed[h].at < sNamed[h].count) {
++        entry = &wp->entries[sNamed[h].at];
++        if (entry->objects == sNamed[h].objects && sNamed[h].joint < entry->numJoints &&
++            !strcmp(entry->objects[sNamed[h].joint].joints->name, name)) {
++            return &entry->objects[sNamed[h].joint];
++        }
++    }
++    if (sNotNamed[h & 31].wp == wp && sNotNamed[h & 31].gen == sNamedGen && sNotNamed[h & 31].count == wp->entries[0].count &&
++        !strcmp(sNotNamed[h & 31].name, name)) {
++        return 0;
++    }
++#endif
+     for (i = 0; i < wp->entries[0].count; i++) {
+         entry = &wp->entries[i];
+         object = entry->objects;
+         for (j = 0; j < entry->numJoints; j++, object++) {
+             if (!strcmp(object->joints->name, name)) {
++#ifdef TARGET_PC
++                sNamed[h].wp = wp;
++                sNamed[h].objects = entry->objects;
++                sNamed[h].count = wp->entries[0].count;
++                sNamed[h].at = i;
++                sNamed[h].joint = j;
++                sNamed[h].gen = sNamedGen;
++#endif
+                 return object;
+             }
+         }
+     }
++#ifdef TARGET_PC
++    if (strlen(name) < sizeof(sNotNamed[0].name)) {
++        strcpy(sNotNamed[h & 31].name, name);
++        sNotNamed[h & 31].wp = wp;
++        sNotNamed[h & 31].count = wp->entries[0].count;
++        sNotNamed[h & 31].gen = sNamedGen;
++    }
++#endif
+     return 0;
+ }
+ 
 diff --git a/src/driver/mobjdrv.c b/src/driver/mobjdrv.c
 index 4b121a9f..5244c675 100644
 --- a/src/driver/mobjdrv.c
@@ -3222,11 +3968,52 @@ index d463c8d3..e4fce379 100644
      GXSetDrawSync(token);
      FrameCount = 0;
  
+diff --git a/src/sdk/DEMOPad.c b/src/sdk/DEMOPad.c
+index d511654a..fbc3d54c 100644
+--- a/src/sdk/DEMOPad.c
++++ b/src/sdk/DEMOPad.c
+@@ -1,5 +1,6 @@
+ // DEMOPad: the SDK demo-library pad reader (button edges, repeat, stick directions) used by makeKey.
+ #include <demo/DEMOPad.h>
++int portLean(void); /* port/gx_arrays.h */
+ 
+ #ifdef TARGET_PC
+ #include "port/assist.h"
+@@ -115,6 +116,7 @@ void DEMOPadRead(void) {
+ #ifdef TTYD_BACKEND_AURORA
+     portKeyboardApplyPad(Pad); /* the stick's second keys, the arrows by default */
+ #endif
++    if (!portLean()) {
+     portMenuLayerFrame(); /* a menu up: its marks this frame (port/include/port/menu_buttons.h) */
+ #ifdef TTYD_BACKEND_AURORA
+     portMenuPadLayer(Pad); /* and the controllers' B backs out in it, before the input is recorded or sent */
+@@ -142,10 +144,13 @@ void DEMOPadRead(void) {
+     portSpectatePad(Pad);    /* a watcher's own camera: L and R, the free camera's sticks (spectate_pc.c) */
+     portPracticeLagPad(Pad); /* Practice's simulated lag: a battle's input held back (practice_lag_pc.c; offline) */
+     portStateSyncApplyPad(Pad); /* online play: a shared battle's lockstep (statesync_pc.c) */
++    }
+     portReplayApplyPad(Pad); /* replays: the input recorded, or played back (replay_pc.c) */
++    if (!portLean()) {
+     portTurnReplayPad(Pad);  /* a stylish turn's instant replay: recorded, or played back (turn_replay.h) */
+     portPingTakePad(Pad);    /* everyone's pings taken off: the game gets the input it would without them */
+     portPlayerMenuTakePad(Pad); /* the same for the players' emotes (player_menu_pc.c) */
++    }
+     portChaosPad(Pad);       /* chaos mode's flipped controls (after the exchange: every game of a session alike; port/toggles.h) */
+ #ifdef TTYD_BACKEND_AURORA
+     portPartyPad(Pad); /* a party game up (the quiz, a card duel): its players' input, nothing for the game */
 diff --git a/src/system.c b/src/system.c
-index 3f4cc9f7..0ac862f3 100644
+index 3f4cc9f7..91d2c6c9 100644
 --- a/src/system.c
 +++ b/src/system.c
-@@ -100,10 +100,12 @@ const char* getMarioStDvdRoot(void) {
+@@ -14,6 +14,7 @@
+ #include "R_build.h"
+ #include "driver/mapdrv.h"
+ #include "libc_decls.h"
++int portLean(void); /* port/gx_arrays.h */
+ #ifdef TARGET_PC
+ #include "port/companion_menu.h"
+ #include "port/ss_kersti.h"
+@@ -100,10 +101,12 @@ const char* getMarioStDvdRoot(void) {
  
  #if VERSION >= VERSION_DEMO_EU
  /** PAL and the EU demo keep the assertion helpers that the other versions strip */
@@ -3239,6 +4026,42 @@ index 3f4cc9f7..0ac862f3 100644
  
  /**
   * PAL only: assertion failure with a printf-style message;
+@@ -675,7 +678,8 @@ void makeKey(void) {
+ #endif
+ #ifdef TARGET_PC
+     portRumbleTestFrame(); /* $TTYD_RUMBLE_TEST: the game's rumble calls at a set frame (tests) */
+-    portCoopRumbleMirror(); /* second_player_pc.c: seated players 2-4 feel player 1's rumble */
++    if (!portLean())
++        portCoopRumbleMirror(); /* second_player_pc.c: seated players 2-4 feel player 1's rumble */
+ #endif
+ 
+ #if VERSION == VERSION_JP || VERSION == VERSION_US || VERSION == VERSION_EU
+@@ -704,6 +708,7 @@ void makeKey(void) {
+     }
+ #endif
+ #ifdef TARGET_PC
++    if (!portLean()) {
+     portSecondPlayerRoute(); /* a second player for the partner in battle (second_player_pc.c) */
+     portCompanionRoute();    /* a tap on the second screen, read as input (companion_pc.c) */
+     portPingFrame();         /* co-op pings' arrows (ping_pc.c) */
+@@ -720,6 +725,7 @@ void makeKey(void) {
+     portNostalgicFrame();     /* Nostalgic Tunes: Dazzle's offer ready, the badge's state (nostalgic_pc.c) */
+     portStarFinderFrame();    /* Star Finder: the chime near a Star Piece or Shine Sprite not found (star_finder_pc.c) */
+     portDiscoverFrame();      /* a feature ready: its one-line notice at a quiet moment, once (discover_pc.c) */
++    }
+     portUiKitFrame();        /* the port's notices and windows in the game's look, posted last frame (ui_kit_pc.c) */
+ #endif
+ #ifdef TTYD_BACKEND_AURORA
+@@ -1193,6 +1199,9 @@ asm void* memcpy_as4(void* dest, const void* src, u32 count) {
+  * loops 2^32 times (ctr = 0); no caller uses the result or passes less than one word.
+  */
+ void* memcpy_as4(void* dest, const void* src, u32 count) {
++#ifdef TARGET_PC
++	return memcpy(dest, src, count & ~3u);
++#endif
+ 	u32* d = (u32*)dest;
+ 	const u32* s = (const u32*)src;
+ 	u32 n = count >> 2;
 diff --git a/src/window/win_root.c b/src/window/win_root.c
 index bce125f5..06cb910b 100644
 --- a/src/window/win_root.c

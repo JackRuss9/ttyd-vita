@@ -51,7 +51,7 @@ static const int kRun[] = {100, 125, 150};
 #define NUM(a) (int)(sizeof(a) / sizeof((a)[0]))
 
 enum { S_AUTOSAVE, S_FRAMESKIP, S_MUSIC, S_SCREEN, S_FPS, S_NOTICE, S_SKIP, S_SOUNDS, S_TEXT, S_BASIC,
-       A_HITS = S_BASIC, A_TEXTURES, A_MESHES, A_MATERIALS, A_NATIVE, A_PARALLEL, A_SOUND, A_TRIM, A_THREADS, S_COUNT };
+       A_HITS = S_BASIC, A_TEXTURES, A_MESHES, A_MATERIALS, A_NATIVE, A_PARALLEL, A_EXTRAS, A_SOUND, A_TRIM, A_THREADS, S_COUNT };
 static Item sSettings[S_COUNT] = {
     {"autosave", "AUTOSAVE", kSteps, kSave, 5, 0},
     {"frame_skip", "FRAME SKIP (GAME SPEED)", kSteps, kSkip, 3, 0},
@@ -69,6 +69,7 @@ static Item sSettings[S_COUNT] = {
     {"material_reuse", "MATERIAL REUSE (NEXT START)", ONOFF, 1},
     {"native_draws", "NATIVE DRAWS (NEXT START)", ONOFF, 1},
     {"parallel_drawing", "PARALLEL DRAWING (NEXT START)", ONOFF, 1},
+    {"skip_extras", "SKIP UNUSED PC EXTRAS (NEXT START)", ONOFF, 1},
     {"sound", "SOUND (NEXT START)", ONOFF, 1},
     {"texture_cleaning", "TEXTURE CLEANING", ONOFF, 1},
     {"threads", "THREE CORES (NEXT START)", ONOFF, 1},
@@ -457,12 +458,16 @@ void portVitaMenuStart(void) {
     }
     if (!sSettings[A_MATERIALS].value) {
         setenv("TTYD_NO_MAP_KEEP", "1", 1);
+        setenv("TTYD_NO_POSE_KEEP", "1", 1);
     }
     if (!sSettings[A_NATIVE].value) {
         setenv("TTYD_NO_NATIVE_DRAWS", "1", 1);
     }
     if (!sSettings[A_PARALLEL].value) {
         setenv("TTYD_NO_PARALLEL", "1", 1);
+    }
+    if (!sSettings[A_EXTRAS].value) {
+        setenv("TTYD_NO_LEAN", "1", 1);
     }
     if (!sSettings[A_SOUND].value) {
         setenv("TTYD_NO_SOUND", "1", 1);

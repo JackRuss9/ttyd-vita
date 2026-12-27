@@ -117,6 +117,18 @@
 - Al arrancar ya no se fabrican los modelos de "Play as", los compañeros de Luigi ni los trajes de Paper Cut: aquí no hay menú que los use.
 - Prueba 7, registro: la espera a la gráfica es de 0,3-0,5 ms en todas las zonas; el hilo del renderizador, de 5 a 31 ms.
 
+## Cambios de la prueba 11
+- Perfil del hilo del juego sin gráficos en x64 (muestras con pila cada 1 ms). Los extras de Paper Cut sin menú aquí eran un 12 %:
+  `portLean()` (`gx_arrays_pc.c`) los salta (segundo jugador, personajes de otros juegos, online, ventanas). `portUiKitFrame` copiaba
+  dos listas de 140 KB cada fotograma, vacías. SKIP UNUSED PC EXTRAS.
+- Personajes: luz, colores, niebla, TEV y formatos solo al cambiar entre piezas de la misma pose (`animMaterialSame`); la matriz de cada
+  articulación con los términos escritos (una multiplicación en vez de siete) y los senos guardados: 20 millones de nodos, 0 diferencias.
+- Mapa: las piezas por nombre se recuerdan, también las que no existen (`mapGetMapObj`); esquinas en una función; la cámara se mira una vez.
+- Todo junto: 36 % más fotogramas del hilo del juego en el mismo tiempo (x64, gor_01, sin gráficos). Imagen idéntica en 4 mapas y en 4.800
+  fotogramas de prólogo, combate y multitud (con y sin los cambios que tienen interruptor).
+- Compilación guiada por perfil: `vita/pgo/ttyd.profdata` (clang, `-fprofile-instr-generate` en el PC con este renderizador; 9 mapas y un
+  combate). Lo usa `vita-clang.cmake` si está. Rehacerlo si cambia mucho el código del juego.
+
 ## Siguiente
-1. Ver en consola lo que ganan las pruebas 8 y 10; después, lo que quede de `marioStDisp` y `animPoseDrawMtx`.
+1. Ver en consola lo que ganan las pruebas 7 y 11; después, lo que quede de `marioStDisp` y `animPoseDrawMtx`.
 2. Estados guardados, imágenes de LiveArea, programas USA y JPN.
