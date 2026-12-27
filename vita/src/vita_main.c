@@ -153,6 +153,7 @@ void portVitaPicture(void) { sPicture = 1; }
 void portGxTimes(unsigned* endUs, unsigned* waitUs); /* vita/gx/gx_aurora.cpp */
 
 void portGxReport(char* out, size_t size, unsigned frames);
+void portGxNativeReport(char* out, size_t size, unsigned frames);
 void portVitaAudioTimes(unsigned* makeUs, unsigned* late); /* vita_audio.c */
 unsigned portVitaAudioPeak(void);
 void portVitaTimes(unsigned frames); /* vita_times.c */
@@ -201,6 +202,8 @@ static int statusThread(SceSize size, void* arg) {
             portGxReport(report, sizeof report, shown);
             portVitaAudioTimes(&make, &late);
             printf("[vita] %s; sound %u us a second, late %u, loudest %u\n", report, make / 5, late, portVitaAudioPeak());
+            portGxNativeReport(report, sizeof report, shown);
+            printf("[vita] %s\n", report);
             portVitaTimes(shown);
             shown = 0;
             printf("[vita] frame %u, %u a second (%u shown), %u us of processor per frame, longest %u us (end of the drawing %u, wait for the GPU %u), sequence %d, heap %u KB\n", now, n, drawn,
@@ -381,7 +384,7 @@ int main(void) {
     scePowerSetGpuXbarClockFrequency(166);
     sceCtrlSetSamplingMode(SCE_CTRL_MODE_ANALOG_WIDE);
     screenInit();
-    printf("[vita] Paper Mario TTYD for the PS Vita, test 8 (%s), main at %p\n", PORT_GAME_ID, (void*)main);
+    printf("[vita] Paper Mario TTYD for the PS Vita, test 9 (%s), main at %p\n", PORT_GAME_ID, (void*)main);
     t = sceKernelCreateThread("ttyd_status", statusThread, 0x10000100 + 10, 0x10000, 0, SCE_KERNEL_CPU_MASK_USER_2, NULL);
     if (t >= 0) {
         sceKernelStartThread(t, 0, NULL);

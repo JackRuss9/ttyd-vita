@@ -367,6 +367,18 @@ index e02ae69e..3eb17404 100644
 +void GXAliasCopyTex(const void* src, const void* dest);
 +#endif
  #endif
+diff --git a/port/include/port/sleep_anims.h b/port/include/port/sleep_anims.h
+index 7483ad94..8b74a326 100644
+--- a/port/include/port/sleep_anims.h
++++ b/port/include/port/sleep_anims.h
+@@ -45,6 +45,7 @@ int portSleepPm64Face(int p);
+ /* animdrv's shape draw (by way of portPm64ShapeTex): the texture loaded in its place if pose sleeps with a face
+  * (face, or < 0: as armed) and this is the texture its eyes are on; 1 if it was */
+ int portSleepShapeTex(const void* pose, int face, int texCount, const void* boxTex);
++int portSleepArmed(void); /* whether any pose is */
+ 
+ #ifdef __cplusplus
+ }
 diff --git a/port/include/port_prefix.h b/port/include/port_prefix.h
 index f16b841d..36160a81 100644
 --- a/port/include/port_prefix.h
@@ -526,6 +538,25 @@ index b5baccde..aa79d360 100644
      static const char kHead[] = "# Paper Cut: features found (Things to try, the ready notices). Delete to start again.\n";
      char p[512];
      char* text;
+diff --git a/port/src/common/emblem_pc.c b/port/src/common/emblem_pc.c
+index 26ddabe8..5a04bb47 100644
+--- a/port/src/common/emblem_pc.c
++++ b/port/src/common/emblem_pc.c
+@@ -76,12 +76,12 @@ static float centerOf(const void* data, int width, int height, int format) {
+ 
+ float portEmblemFlipCenter(const char* bindName, const void* data, int width, int height, int format,
+                            const float (*modelView)[4]) {
+-    if (modelView == NULL || !isEmblem(bindName)) {
++    if (modelView == NULL) {
+         return -1.0f;
+     }
+     /* the model's x and y axes as the eye sees them (view x model's first two rows): their turn's sign is the
+      * picture's; a mirror (the z scale of -1) or a half turn about y (seen from behind) makes it negative */
+-    if (modelView[0][0] * modelView[1][1] - modelView[0][1] * modelView[1][0] >= 0.0f) {
++    if (modelView[0][0] * modelView[1][1] - modelView[0][1] * modelView[1][0] >= 0.0f || !isEmblem(bindName)) {
+         return -1.0f;
+     }
+     return centerOf(data, width, height, format);
 diff --git a/port/src/common/file_pc.c b/port/src/common/file_pc.c
 index 3b200ffd..e0e6539d 100644
 --- a/port/src/common/file_pc.c
@@ -588,6 +619,266 @@ index 9ce91530..9fcd05f1 100644
      /* an Archipelago seed's Experience Multiplier (the apworld's experience_multiplier, a percent: 0 to 1000) */
      const int percent = portApNativeOption(PORT_AP_OPT_EXP_PERCENT);
      if (percent != 100 && percent >= 0) {
+diff --git a/port/src/common/gx_arrays_pc.c b/port/src/common/gx_arrays_pc.c
+index 3d8fccfd..576297fe 100644
+--- a/port/src/common/gx_arrays_pc.c
++++ b/port/src/common/gx_arrays_pc.c
+@@ -34,6 +34,39 @@ static unsigned int sBlobTop; /* slots in use or since freed */
+ static unsigned int sBlobCap; /* PORT_GX_BLOB_REGISTRY, or TTYD_GX_BLOB_CAP to see the old overflow */
+ static void portGXForgetArrayRanges(const void* base, unsigned int size);
+ 
++/* What a pointer was found to be is kept until something is registered, changed or forgotten in its 64 KB of memory:
++ * a room full of characters asks two thousand times a frame, and each time went through every table. */
++#define PAGES 1024
++static unsigned int sPageGen[PAGES];
++static unsigned int pageOf(const void* p) { return (unsigned int)((uintptr_t)p >> 16) & (PAGES - 1); }
++static void touch(const void* lo, unsigned int size) {
++    const uintptr_t a = (uintptr_t)lo >> 16, b = ((uintptr_t)lo + (size != 0 ? size - 1 : 0)) >> 16;
++    uintptr_t i;
++    if (b - a >= PAGES) {
++        for (i = 0; i < PAGES; i++) {
++            sPageGen[i]++;
++        }
++        return;
++    }
++    for (i = a; i <= b; i++) {
++        sPageGen[i & (PAGES - 1)]++;
++    }
++}
++typedef struct {
++    const void* data;
++    unsigned int gen, size;
++    unsigned char le, found, disc;
++} Known;
++#define KNOWN 2048
++static Known sKnown[KNOWN];
++static struct {
++    const void* data;
++    unsigned int gen, size;
++    int le;
++} sKept[512]; /* the ranges as last registered */
++static unsigned int slotOf(const void* p) { return (unsigned int)((uintptr_t)p >> 2) * 2654435761u; }
++static const Known* known(const void* data);
++
+ static void registerArray(const void* data, unsigned int size, int le) {
+     unsigned int i;
+     if (!data) {
+@@ -41,11 +74,18 @@ static void registerArray(const void* data, unsigned int size, int le) {
+     }
+     for (i = 0; i < PORT_GX_ARRAY_REGISTRY; i++) {
+         if (sArrays[i].data == data) {
++            if (sArrays[i].size != size || sArrays[i].le != le) {
++                touch(data, 1);
++            }
+             sArrays[i].size = size;
+             sArrays[i].le = le;
+             return;
+         }
+     }
++    if (sArrays[sArrayNext].data != NULL) {
++        touch(sArrays[sArrayNext].data, 1);
++    }
++    touch(data, 1);
+     sArrays[sArrayNext].data = data;
+     sArrays[sArrayNext].size = size;
+     sArrays[sArrayNext].le = le;
+@@ -67,6 +107,9 @@ void portGXRegisterDiscBlob(const void* base, unsigned int size) {
+     }
+     for (i = 0; i < sBlobTop; i++) {
+         if (sBlobs[i].base == base) {
++            if (sBlobs[i].size != size) {
++                touch(base, sBlobs[i].size > size ? sBlobs[i].size : size);
++            }
+             sBlobs[i].size = size;
+             return;
+         }
+@@ -90,8 +133,10 @@ void portGXRegisterDiscBlob(const void* base, unsigned int size) {
+             printf("[gx] disc blob registry full (%u): slot 0 overwritten\n", sBlobCap);
+             fflush(stdout);
+             freeSlot = 0;
++            touch(sBlobs[0].base, sBlobs[0].size);
+         }
+     }
++    touch(base, size);
+     sBlobs[freeSlot].base = (const uint8_t*)base;
+     sBlobs[freeSlot].size = size;
+     portGXForgetArrayRanges(base, size);
+@@ -105,6 +150,7 @@ void portGXUnregisterDiscBlob(const void* base) {
+             if (sBlobs[i].size > size) {
+                 size = sBlobs[i].size;
+             }
++            touch(base, size);
+             sBlobs[i].base = NULL;
+             sBlobs[i].size = 0;
+         }
+@@ -125,31 +171,53 @@ void portGXUnregisterDiscBlob(const void* base) {
+ /* Array ranges known at draw time (skinned vertex buffers, a model's
+  * arrays): a small ring, refreshed before each draw that uses one. Looked up
+  * before disc blobs, so they bound an array more tightly than its file. */
+-#define PORT_GX_RANGE_RING 64
++#define PORT_GX_RANGE_RING 256
+ static ArrayEntry sRanges[PORT_GX_RANGE_RING];
+ static unsigned int sRangeNext;
+ 
++static void registerRange(const void* base, unsigned int size, int le);
+ void portGXRegisterArrayRange(const void* base, unsigned int size, int le) {
+-    unsigned int i;
++    const unsigned int slot = slotOf(base) >> 23;
+     if (!base) {
+         return;
+     }
++    if (sKept[slot].data == base && sKept[slot].size == size && sKept[slot].le == le &&
++        sKept[slot].gen == sPageGen[pageOf(base)]) {
++        return; /* (registered so, and nothing touched it since) */
++    }
++    registerRange(base, size, le);
++    sKept[slot].data = base;
++    sKept[slot].size = size;
++    sKept[slot].le = le;
++    sKept[slot].gen = sPageGen[pageOf(base)];
++}
++
++static void registerRange(const void* base, unsigned int size, int le) {
++    unsigned int i;
+     /* Older ranges over this memory describe freed buffers (lookups take the
+      * first match, so a stale big-endian range would win): drop them. */
+     for (i = 0; i < PORT_GX_RANGE_RING; i++) {
+         const uint8_t* r = (const uint8_t*)sRanges[i].data;
+         if (r && r != (const uint8_t*)base && r < (const uint8_t*)base + size &&
+             (const uint8_t*)base < r + sRanges[i].size) {
++            touch(r, sRanges[i].size);
+             sRanges[i].data = NULL;
+         }
+     }
+     for (i = 0; i < PORT_GX_RANGE_RING; i++) {
+         if (sRanges[i].data == base) {
++            if (sRanges[i].size != size || sRanges[i].le != le) {
++                touch(base, sRanges[i].size > size ? sRanges[i].size : size);
++            }
+             sRanges[i].size = size;
+             sRanges[i].le = le;
+             return;
+         }
+     }
++    if (sRanges[sRangeNext].data != NULL) {
++        touch(sRanges[sRangeNext].data, sRanges[sRangeNext].size);
++    }
++    touch(base, size);
+     sRanges[sRangeNext].data = base;
+     sRanges[sRangeNext].size = size;
+     sRanges[sRangeNext].le = le;
+@@ -163,6 +231,7 @@ static void portGXForgetArrayRanges(const void* base, unsigned int size) {
+     for (i = 0; i < PORT_GX_RANGE_RING; i++) {
+         const uint8_t* r = (const uint8_t*)sRanges[i].data;
+         if (r && r < lo + size && lo < r + sRanges[i].size) {
++            touch(r, sRanges[i].size);
+             sRanges[i].data = NULL;
+         }
+     }
+@@ -172,6 +241,9 @@ void portGXForgetRange(const void* lo_, const void* hi_) {
+     const uint8_t* lo = (const uint8_t*)lo_;
+     const uint8_t* hi = (const uint8_t*)hi_;
+     unsigned int i;
++    for (i = 0; i < PAGES; i++) { /* (a heap let go: all is looked up again) */
++        sPageGen[i]++;
++    }
+     for (i = 0; i < sBlobTop; i++) {
+         if (sBlobs[i].base && sBlobs[i].base >= lo && sBlobs[i].base < hi) {
+             sBlobs[i].base = NULL;
+@@ -192,7 +264,7 @@ void portGXForgetRange(const void* lo_, const void* hi_) {
+     }
+ }
+ 
+-int portGXIsDiscData(const void* data) {
++static int isDiscData(const void* data) {
+     const uint8_t* p = (const uint8_t*)data;
+     unsigned int i;
+     if (!data) {
+@@ -211,7 +283,7 @@ int portGXIsDiscData(const void* data) {
+     return 0;
+ }
+ 
+-int portGXArrayInfo(const void* data, unsigned int* size, int* le) {
++static int arrayInfo(const void* data, unsigned int* size, int* le) {
+     const uint8_t* p = (const uint8_t*)data;
+     unsigned int i;
+     *size = 0;
+@@ -243,3 +315,32 @@ int portGXArrayInfo(const void* data, unsigned int* size, int* le) {
+     }
+     return 0;
+ }
++
++static const Known* known(const void* data) {
++    Known* k = &sKnown[slotOf(data) >> 21];
++    const unsigned int gen = sPageGen[pageOf(data)];
++    if (k->data != data || k->gen != gen) {
++        int le;
++        k->found = (unsigned char)arrayInfo(data, &k->size, &le);
++        k->le = (unsigned char)le;
++        k->disc = (unsigned char)isDiscData(data);
++        k->data = data;
++        k->gen = gen;
++    }
++    return k;
++}
++
++int portGXIsDiscData(const void* data) { return data != NULL && known(data)->disc; }
++
++int portGXArrayInfo(const void* data, unsigned int* size, int* le) {
++    const Known* k;
++    if (data == NULL) {
++        *size = 0;
++        *le = 1;
++        return 0;
++    }
++    k = known(data);
++    *size = k->size;
++    *le = k->le;
++    return k->found;
++}
+diff --git a/port/src/common/pm64_models_pc.c b/port/src/common/pm64_models_pc.c
+index 0a176be2..a57e9947 100644
+--- a/port/src/common/pm64_models_pc.c
++++ b/port/src/common/pm64_models_pc.c
+@@ -1996,6 +1996,17 @@ static const void* shellTex(const PortBoxTex* t) {
+     return out;
+ }
+ 
++/* whether any draw could get another texture below (the texture of each draw is worked out for it) */
++int portPm64ShapeTexOn(void) {
++    int s;
++    for (s = 0; s < STANDS; s++) {
++        if (sStand[s].pose1 != 0 || sShell[s].pose1 != 0) {
++            return 1;
++        }
++    }
++    return portSleepArmed();
++}
++
+ int portPm64ShapeTex(const void* pose, int shapeId, int texCount, const void* boxTex) {
+     const PortBoxTex* t = (const PortBoxTex*)boxTex;
+     int s, k;
+diff --git a/port/src/common/sleep_faces_pc.c b/port/src/common/sleep_faces_pc.c
+index 6bf2fd7e..984e984b 100644
+--- a/port/src/common/sleep_faces_pc.c
++++ b/port/src/common/sleep_faces_pc.c
+@@ -393,6 +393,16 @@ static const uint8_t* madeFor(const PortBoxTex* t, int face) {
+     return sMade[i].tex;
+ }
+ 
++int portSleepArmed(void) {
++    int i;
++    for (i = 0; i < ARMS; i++) {
++        if (sArm[i].pose != NULL && sArm[i].at + 1 >= sTick) {
++            return 1;
++        }
++    }
++    return 0;
++}
++
+ int portSleepShapeTex(const void* pose, int face, int texCount, const void* boxTex) {
+     const PortBoxTex* t = (const PortBoxTex*)boxTex;
+     const uint8_t* data;
 diff --git a/port/src/common/snapheap_pc.c b/port/src/common/snapheap_pc.c
 index 564a729f..affb453a 100644
 --- a/port/src/common/snapheap_pc.c
@@ -1179,10 +1470,18 @@ index bf2895ae..ac0fba16 100644
      do {                            \
          f32 _x = (x);               \
 diff --git a/src/driver/animdrv.c b/src/driver/animdrv.c
-index 9b1210f3..c162d83c 100644
+index 9b1210f3..644de3eb 100644
 --- a/src/driver/animdrv.c
 +++ b/src/driver/animdrv.c
-@@ -3415,6 +3415,16 @@ OSTime animTimeGetTime(BOOL globalTime) {
+@@ -54,6 +54,7 @@ static int portWalkTraceOn(void) {
+ #include "port/remake_3d.h"
+ #include "port/daynight.h"
+ #include "port/gxlog.h"
++int portPm64ShapeTexOn(void);
+ int portPm64ShapeTex(const void* pose, int shapeId, int texCount, const void* boxTex); /* (port/pm64.h) */
+ static void animBoxTexOf(AnimPoseShapeDraw* draw, PortBoxTex* t);
+ /* PC port: a loaded model blob starts with a marker and the native root
+@@ -3415,6 +3416,16 @@ OSTime animTimeGetTime(BOOL globalTime) {
      return OSTicksToMilliseconds(gp->renderTime);
  }
  
@@ -1199,7 +1498,7 @@ index 9b1210f3..c162d83c 100644
  /** Allocates the 1.5 MB per-frame vertex heap on first use and rewinds it. */
  static void initTestHeap(void) {
      if (!wp->testHeap) { // allocate 1.5MiB test heap
-@@ -3706,13 +3716,13 @@ void animInit(void) {
+@@ -3706,13 +3717,13 @@ void animInit(void) {
      wp->totalFiles = 64; // pool sizes: files, textures, poses
      wp->totalTextures = 64;
      wp->totalPoses = 256;
@@ -1215,7 +1514,7 @@ index 9b1210f3..c162d83c 100644
  
      wp->texObjs[0] = NULL;
      wp->texObjs[1] = NULL;
-@@ -3858,11 +3868,11 @@ void portAnimWorkInit(AnimationWork* w) {
+@@ -3858,11 +3869,11 @@ void portAnimWorkInit(AnimationWork* w) {
      wp->totalFiles = 64;
      wp->totalTextures = 64;
      wp->totalPoses = 64;
@@ -1229,7 +1528,79 @@ index 9b1210f3..c162d83c 100644
      wp->paperTexMode0 = 1;
      wp->paperTexMode1 = 1;
      initTestHeap();
-@@ -7887,7 +7897,7 @@ static void animPaperPoseDispSub(s32 unused, AnimationPose* arg) {
+@@ -6526,7 +6537,7 @@ static void materialProc(s32 shapeId, s32 xluStage) {
+                     mapSetMaterialTev(texCount, draw->drawMode, wp->curPose->materialFlag, *g_modeling_mtx);
+ #ifdef TARGET_PC
+                     /* PC port: a PM64 partner's model part drawn in its sprite's pixels (pm64_models_pc.c) */
+-                    {
++                    if (portPm64ShapeTexOn()) {
+                         PortBoxTex boxTex;
+                         animBoxTexOf(draw, &boxTex);
+                         portPm64ShapeTex(wp->curPose, shapeId, texCount, &boxTex);
+@@ -6713,6 +6724,28 @@ static void animBoxFan(MtxPtr camMtx, const PortBoxTex* tex, const Vec* posArr,
+ }
+ #endif
+ 
++#ifdef TTYD_GX_AURORA
++/* the polygons of one part as one native draw (GXVert.cpp of the console's renderer, NATIVE MODELS); FALSE: draw them
++ * with GXBegin */
++int GXTtydFansBegin(int texture);
++void GXTtydFan(const u16* pos, const u16* nrm, const u16* clr, const u16* tex, u32 n);
++int GXTtydFansEnd(void);
++static BOOL animFansNative(const AnimationPoseData* data, const AnimDrawCallEntry* call, s32 calls, s32 firstPos, s32 firstNrm,
++                           s32 firstClr, s32 texArray, s32 firstTex) {
++    s32 i;
++    if (gBoxArmed || !GXTtydFansBegin(texArray >= 0)) {
++        return FALSE;
++    }
++    for (i = 0; i < calls; i++, call++) {
++        const s32 f = call->first;
++        GXTtydFan((u16*)(data->posIndex + (f + firstPos)) + 1, (u16*)(data->nrmIndex + (f + firstNrm)) + 1,
++                  (u16*)(data->clr0Index + (f + firstClr)) + 1,
++                  texArray >= 0 ? (u16*)(data->texIndex[texArray] + (f + firstTex)) + 1 : NULL, (u16)call->count);
++    }
++    return GXTtydFansEnd();
++}
++#endif
++
+ // I'm so sorry, whoever gets tasked with matching this function
+ // note: I detect at least 8 inlined functions here, good luck finding the separation
+ // FAKE: renderProc's per-draw pose-data read as an inline (the source notes "inlined function here"); its call-site temp gives the target wp/data register order
+@@ -6829,7 +6862,7 @@ static void renderProc(s32 shapeId, s32 unused) {
+                     mapSetMaterialTev(texCount, draw->drawMode, wp->curPose->materialFlag, *g_modeling_mtx);
+ #ifdef TARGET_PC
+                     /* PC port: a PM64 partner's model part drawn in its sprite's pixels (pm64_models_pc.c) */
+-                    {
++                    if (portPm64ShapeTexOn()) {
+                         PortBoxTex boxTex;
+                         animBoxTexOf(draw, &boxTex);
+                         portPm64ShapeTex(wp->curPose, shapeId, texCount, &boxTex);
+@@ -6978,6 +7011,12 @@ static void renderProc(s32 shapeId, s32 unused) {
+                     GXSetVtxDesc(GX_VA_TEX0, GX_INDEX16);
+                     GXSetVtxAttrFmt(GX_VTXFMT0, GX_VA_TEX0, GX_TEX_ST, GX_F32, 0);
+                     GXSetArray(GX_VA_TEX0, texVtxIndices[texIds[0]], sizeof(f32) * 2);
++#ifdef TTYD_GX_AURORA
++                    if (animFansNative(wp->curPoseData, drawCall, drawCallCount, posFirstId, nrmFirstId, clr0FirstId, texIds[0],
++                                       firstId[texIds[0]])) {
++                        continue;
++                    }
++#endif
+                     for (j = 0; j < drawCallCount; j++, drawCall++) {
+                         u16 *posIndexPtr, *nrmIndexPtr, *clr0IndexPtr, *texIndexPtr;
+                         firstDrawId = drawCall->first;
+@@ -7005,6 +7044,11 @@ static void renderProc(s32 shapeId, s32 unused) {
+                         GXSetVtxAttrFmt(GX_VTXFMT0, GX_VA_TEX0 + jj, GX_TEX_ST, GX_F32, 0);
+                         GXSetArray(GX_VA_TEX0 + jj, texVtxIndices[texIds[tc2 - jj - 1]], sizeof(f32) * 2);
+                     }
++#ifdef TTYD_GX_AURORA
++                    if (tc2 == 0 && animFansNative(wp->curPoseData, drawCall, drawCallCount, posFirstId, nrmFirstId, clr0FirstId, -1, 0)) {
++                        continue;
++                    }
++#endif
+                     for (jj = 0; jj < drawCallCount; jj++, drawCall++) {
+                         s32 fd2;
+                         u16 cnt2;
+@@ -7887,7 +7931,7 @@ static void animPaperPoseDispSub(s32 unused, AnimationPose* arg) {
  #endif
      scale *= 25.74f / (d->bboxMax.y - d->bboxMin.y);
      hh = 0.75f * DEMOGetRenderModeObj()->efbHeight;
@@ -1238,7 +1609,7 @@ index 9b1210f3..c162d83c 100644
      GXClearBoundingBox();
      MTXTrans(m, 0.0f, 0.25f * -(f32)DEMOGetRenderModeObj()->efbHeight - d->bboxMin.y * scale, 0.0f);
      flags = pose->flags;
-@@ -7922,7 +7932,7 @@ static void animPaperPoseDispSub(s32 unused, AnimationPose* arg) {
+@@ -7922,7 +7966,7 @@ static void animPaperPoseDispSub(s32 unused, AnimationPose* arg) {
  #ifdef TARGET_PC
      pose = arg;
  #endif
@@ -1247,7 +1618,7 @@ index 9b1210f3..c162d83c 100644
      GXReadBoundingBox(&left, &top, &right, &bottom);
  #ifdef TARGET_PC
      {
-@@ -8065,13 +8075,13 @@ int portAnimCaptureDraw(int poseId, const char* anim, f32 frame, int mirror, int
+@@ -8065,13 +8109,13 @@ int portAnimCaptureDraw(int poseId, const char* anim, f32 frame, int mirror, int
      pose->materialColor = (GXColor){0xFF, 0xFF, 0xFF, 0xFF};
      pose->materialColor2 = (GXColor){0xFF, 0xFF, 0xFF, 0xFF};
      pose->materialLightFlag = 0;
@@ -1263,7 +1634,7 @@ index 9b1210f3..c162d83c 100644
      GXReadBoundingBox(&left, &top, &right, &bottom);
      if (portPaperBoxEnd(&l2, &t2, &r2, &b2) && left <= right) {
          left = l2, top = t2, right = r2, bottom = b2;
-@@ -8161,7 +8171,7 @@ void animPoseDisp_MakeExtTexture(const char* group, const char* anim, f32 frame,
+@@ -8161,7 +8205,7 @@ void animPoseDisp_MakeExtTexture(const char* group, const char* anim, f32 frame,
  
      hw = 0.5f * DEMOGetRenderModeObj()->fbWidth;
      hh = 0.75f * DEMOGetRenderModeObj()->efbHeight;
@@ -1272,7 +1643,7 @@ index 9b1210f3..c162d83c 100644
      GXClearBoundingBox();
      MTXTrans(m, 0.0f, 0.25f * -(f32)DEMOGetRenderModeObj()->efbHeight, 0.0f);
      flags = pose->flags;
-@@ -8179,7 +8189,7 @@ void animPoseDisp_MakeExtTexture(const char* group, const char* anim, f32 frame,
+@@ -8179,7 +8223,7 @@ void animPoseDisp_MakeExtTexture(const char* group, const char* anim, f32 frame,
      pose->materialColor2 = col2;
      pose->flags = flags;
      pose->materialFlag = matFlag;
@@ -1515,7 +1886,7 @@ index 7937ac3c..575fe7b5 100644
  					 * pixels); the kept capture samples the same texture */
  					GXAliasCopyTex(buf->address, sh->data->address);
 diff --git a/src/driver/mapdrv.c b/src/driver/mapdrv.c
-index 8171e3b4..10539e9d 100644
+index 8171e3b4..94441a9f 100644
 --- a/src/driver/mapdrv.c
 +++ b/src/driver/mapdrv.c
 @@ -107,6 +107,18 @@ static void portMapRegisterVtxArrays(const MapVcdTable* vcd, const void* dat, u3
@@ -1596,7 +1967,7 @@ index 8171e3b4..10539e9d 100644
      for (j = 0; j < mesh->displayListCount; j++) {
          GXCallDisplayList((void*)mesh->displayLists.packedLists[j].offset, mesh->displayLists.packedLists[j].size);
      }
-@@ -2422,6 +2451,62 @@ u8 portRemakeMapMinAlpha(const MapFileJoint* jt) {
+@@ -2422,6 +2451,137 @@ u8 portRemakeMapMinAlpha(const MapFileJoint* jt) {
      return jt != NULL ? remakeMinAlpha(jt) : 0xFF;
  }
  #endif
@@ -1656,10 +2027,85 @@ index 8171e3b4..10539e9d 100644
 +}
 +#endif
 +
++#ifdef TTYD_GX_AURORA
++extern u32 aurora_ttyd_vtx_epoch; /* grows with whatever sets vertex formats or arrays */
++extern unsigned gPortGxMapGen;
++static struct {
++    const MapVcdTable* vcd;
++    const MapVcdTable* frac;
++    u32 mask, epoch;
++    unsigned gen;
++} sVtxSet;
++static int mapOnce(void) { /* $TTYD_NO_MAP_KEEP: everything set again for each part */
++    static int on = -1;
++    if (on < 0) {
++        on = getenv("TTYD_NO_MAP_KEEP") == NULL;
++    }
++    return on;
++}
++/* the vertex formats and arrays of a mesh, unless they are the last ones set (nearly all of a room's meshes share them) */
++static void mapSetPolygonVtxDescOnce(MapObject* obj, MapFileMesh* mesh) {
++    const MapVcdTable* frac = mapGetWork()->entries[obj->groupIndex].vcdTable;
++    if (mapOnce() && sVtxSet.epoch == aurora_ttyd_vtx_epoch && sVtxSet.vcd == mesh->vcdTable && sVtxSet.frac == frac &&
++        sVtxSet.mask == mesh->elementMask && sVtxSet.gen == gPortGxMapGen) {
++        return;
++    }
++    mapSetPolygonVtxDesc(obj, mesh);
++    sVtxSet.vcd = mesh->vcdTable;
++    sVtxSet.frac = frac;
++    sVtxSet.mask = mesh->elementMask;
++    sVtxSet.gen = gPortGxMapGen;
++}
++
++/* a material's texture: its place in the room's list by name, and its object (the renderer knows a texture by it: one made
++ * again for each draw was a new texture each time) */
++static s32 mapTexNameKept(MapTexTable* table, const char* name) {
++    static struct {
++        const MapTexTable* table;
++        const char* name;
++        unsigned gen;
++        s32 at;
++    } sKept[256];
++    const u32 h = ((u32)(uintptr_t)name * 2654435761u) >> 24;
++    if (!mapOnce()) {
++        return mapSearchTexName(table, (char*)name);
++    }
++    if (sKept[h].table != table || sKept[h].name != name || sKept[h].gen != gPortGxMapGen) {
++        sKept[h].at = mapSearchTexName(table, (char*)name);
++        sKept[h].table = table;
++        sKept[h].name = name;
++        sKept[h].gen = gPortGxMapGen;
++    }
++    return sKept[h].at;
++}
++static void mapTexObjKept(GXTexObj* obj, const TEXHeader* hdr, u8 wrapS, u8 wrapT) {
++    static struct {
++        TEXHeader hdr;
++        const TEXHeader* at;
++        unsigned gen;
++        u8 wrapS, wrapT;
++        GXTexObj obj;
++    } sKept[256];
++    const u32 h = ((u32)((uintptr_t)hdr >> 2) * 2654435761u ^ (u32)(wrapS * 4 + wrapT) * 0x10000000u) >> 24;
++    if (!mapOnce()) {
++        return;
++    }
++    if (sKept[h].at != hdr || sKept[h].gen != gPortGxMapGen || sKept[h].wrapS != wrapS || sKept[h].wrapT != wrapT ||
++        memcmp(&sKept[h].hdr, hdr, sizeof(*hdr)) != 0) {
++        sKept[h].hdr = *hdr;
++        sKept[h].at = hdr;
++        sKept[h].gen = gPortGxMapGen;
++        sKept[h].wrapS = wrapS;
++        sKept[h].wrapT = wrapT;
++        sKept[h].obj = *obj;
++    }
++    *obj = sKept[h].obj;
++}
++#endif
  static void _mapDispMapObj(CameraId cam, MapObject* obj) {
      CameraEntry* camera;
      CameraEntry* cur;
-@@ -2443,6 +2528,11 @@ static void _mapDispMapObj(CameraId cam, MapObject* obj) {
+@@ -2443,6 +2603,11 @@ static void _mapDispMapObj(CameraId cam, MapObject* obj) {
      int remakeUnmark;
      int remakeGc;
  #endif
@@ -1671,7 +2117,24 @@ index 8171e3b4..10539e9d 100644
  #ifdef TARGET_PC
      /* tests: the draws that follow named by the part's joint (the lighting log, port/gxlog.h) */
      PORT_GXLOG_NAME(obj->joints != NULL ? obj->joints->name : NULL);
-@@ -2752,10 +2842,10 @@ static void mapDispMapGrp(CameraId cam, MapObject* obj) {
+@@ -2678,9 +2843,16 @@ static void _mapDispMapObj(CameraId cam, MapObject* obj) {
+                     portRemakeDeferredGcPart();
+                 }
+ #endif
++#ifdef TTYD_GX_AURORA
++                mapSetPolygonVtxDescOnce(obj, mesh);
++#else
+                 mapSetPolygonVtxDesc(obj, mesh);
++#endif
+                 GXCallDisplayList(obj->displayList[i], obj->displayListSize[i]);
+                 callPackedLists(mesh);
++#ifdef TTYD_GX_AURORA
++                sVtxSet.epoch = aurora_ttyd_vtx_epoch; /* (a material's list and a mesh's set none) */
++#endif
+             }
+ 
+         } else {
+@@ -2752,10 +2924,10 @@ static void mapDispMapGrp(CameraId cam, MapObject* obj) {
  static void mapDispMapObj_off(CameraId cam, MapObject* obj) {
      u16 left, top, right, bottom;
  
@@ -1684,7 +2147,7 @@ index 8171e3b4..10539e9d 100644
      GXReadBoundingBox(&left, &top, &right, &bottom);
      offscreenAddBoundingBox(obj->offscreenId, left, top, right, bottom);
  }
-@@ -2764,10 +2854,10 @@ static void mapDispMapObj_off(CameraId cam, MapObject* obj) {
+@@ -2764,10 +2936,10 @@ static void mapDispMapObj_off(CameraId cam, MapObject* obj) {
  static void mapDispMapGrp_off(CameraId cam, MapObject* obj) {
      u16 left, top, right, bottom;
  
@@ -1697,7 +2160,7 @@ index 8171e3b4..10539e9d 100644
      GXReadBoundingBox(&left, &top, &right, &bottom);
      offscreenAddBoundingBox(obj->offscreenId, left, top, right, bottom);
  }
-@@ -2860,19 +2950,19 @@ static void _mapDispMapGrp_NoMaterial(CameraId cam, MapObject* obj) {
+@@ -2860,19 +3032,19 @@ static void _mapDispMapGrp_NoMaterial(CameraId cam, MapObject* obj) {
   * draws the object untextured and stores the screen rectangle the GPU reports in obj->screenRect.
   */
  static void mapDispMapObj_bbox(CameraId cam, MapObject* obj) {
@@ -1721,7 +2184,7 @@ index 8171e3b4..10539e9d 100644
      GXReadBoundingBox(&obj->screenRect[0], &obj->screenRect[1], &obj->screenRect[2], &obj->screenRect[3]);
  }
  
-@@ -2951,6 +3041,11 @@ void mapDisp(void) {
+@@ -2951,6 +3123,11 @@ void mapDisp(void) {
                  continue;
              if (!(obj->flags & MAPOBJ_FLAG_NO_BLEND2) && (entry->flags & MAPENT_FLAG_BLEND2) && entry->blend2.a == 0)
                  continue;
@@ -1733,7 +2196,7 @@ index 8171e3b4..10539e9d 100644
              PSMTXConcat(camera->view, obj->modelWorldMtx, mtx);
              if ((obj->flags & MAPOBJ_FLAG_BBOX_CULL) && !mapClipOffFlag) {
                  joint = obj->joints;
-@@ -3063,7 +3158,7 @@ void mapDisp(void) {
+@@ -3063,7 +3240,7 @@ void mapDisp(void) {
  #ifdef TARGET_PC
      portRemakeMapDisp(); /* Remake maps: the remake room, when it stands in for this one */
  #endif
@@ -1742,7 +2205,29 @@ index 8171e3b4..10539e9d 100644
      portWideMapDrawn(); /* widescreen: the bars per camera angle (port/src/aurora/widescreen_aurora.c) */
  #endif
  }
-@@ -4412,6 +4507,10 @@ static void mapSetPolygon(MapObject* obj, MapFileMesh* mesh) {
+@@ -4148,7 +4325,11 @@ static void mapSetMaterial(MapObject* obj, void* material) {
+     for (i = mat->samplerCount - 1; i >= 0; i--) {
+         sampler = mat->samplers[i];
+         wp = mapGetWork();
++#ifdef TTYD_GX_AURORA
++        k = mapTexNameKept(wp->entries[obj->groupIndex].textureTable, sampler->tex->name);
++#else
+         k = mapSearchTexName(wp->entries[obj->groupIndex].textureTable, sampler->tex->name);
++#endif
+         desc = TEXGet(wp->entries[obj->groupIndex].tpl, k);
+         if (desc->textureHeader->minLOD == desc->textureHeader->maxLOD) {
+             mip = GX_FALSE;
+@@ -4159,6 +4340,9 @@ static void mapSetMaterial(MapObject* obj, void* material) {
+                      (GXTexWrapMode)texwrap_tbl[sampler->wrapS], (GXTexWrapMode)texwrap_tbl[sampler->wrapT],
+                      mip);
+         GXInitTexObjLOD(&texObj, GX_LINEAR, GX_LINEAR, desc->textureHeader->minLOD, desc->textureHeader->maxLOD, desc->textureHeader->LODBias, GX_FALSE, desc->textureHeader->edgeLODEnable, GX_ANISO_1);
++#ifdef TTYD_GX_AURORA
++        mapTexObjKept(&texObj, desc->textureHeader, sampler->wrapS, sampler->wrapT);
++#endif
+         GXLoadTexObj(&texObj, (GXTexMapID)texIdx);
+         texIdx++;
+     }
+@@ -4412,6 +4596,10 @@ static void mapSetPolygon(MapObject* obj, MapFileMesh* mesh) {
              GXSetVtxAttrFmt(GX_VTXFMT0, GX_VA_TEX0 + i, GX_TEX_ST, GX_S16, (u8)wp->entries[obj->groupIndex].vcdTable->texFrac[i]);
              GXSetArray(GX_VA_TEX0 + i, mesh->vcdTable->texCoords[i]->data, 4);
          }

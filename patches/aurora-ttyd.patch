@@ -23,10 +23,21 @@ index d961e5a..6891b57 100644
  void GXSetScissorBoxOffset(s32 x_off, s32 y_off);
  void GXSetClipMode(GXClipMode mode);
 diff --git a/aurora-main/lib/dolphin/gx/GXDispList.cpp b/aurora-main/lib/dolphin/gx/GXDispList.cpp
-index 003e7b3..6cd1eda 100644
+index 003e7b3..7d6da43 100644
 --- a/aurora-main/lib/dolphin/gx/GXDispList.cpp
 +++ b/aurora-main/lib/dolphin/gx/GXDispList.cpp
-@@ -586,7 +586,9 @@ extern "C" void aurora_vita_dl_count_totals(unsigned long long* out) {
+@@ -454,8 +454,10 @@ extern "C" u8 aurora_vita_native_sets_arrays;
+ 
+ // scanArrays (03.82): the caller left the search for array pointers to this function, which only
+ // needs it for the lists that are not prepared.
++extern "C" u32 aurora_ttyd_vtx_epoch; // GXGeometry.cpp
+ static void call_display_list(const void* data, u32 nbytes, [[maybe_unused]] int materialOrigin,
+                               [[maybe_unused]] const void* caller = nullptr, bool scanArrays = false) {
++  ++aurora_ttyd_vtx_epoch;
+ #ifdef TWW_GXM_RUNTIME_SHADERS
+   const bool prof = aurora_vita_game_prof != 0;
+   const int pk = materialOrigin >= 0 ? 0 : 1;
+@@ -586,7 +588,9 @@ extern "C" void aurora_vita_dl_count_totals(unsigned long long* out) {
  }
  #endif
  
@@ -68,10 +79,55 @@ index 19405a4..13f6652 100644
    g_vitaTexCopies.fetch_add(1, std::memory_order_relaxed);
    const auto sourceRect = map_texture_copy_source(g_gxState.texCopySrc, g_gxState.texCopySrcRenderSpace);
 diff --git a/aurora-main/lib/dolphin/gx/GXGeometry.cpp b/aurora-main/lib/dolphin/gx/GXGeometry.cpp
-index 45c84c4..6f7b4ea 100644
+index 45c84c4..70ebeec 100644
 --- a/aurora-main/lib/dolphin/gx/GXGeometry.cpp
 +++ b/aurora-main/lib/dolphin/gx/GXGeometry.cpp
-@@ -297,10 +297,10 @@ u8 g_vitaArrayValid[16];
+@@ -177,7 +177,12 @@ static inline bool AuroraVtxAttrFmtDiffers(GXVtxFmt vtxfmt, GXAttr attr, GXCompC
+ 
+ extern "C" {
+ 
++// ttyd-vita: grows with everything that sets vertex formats or arrays (mapdrv.c: the same mesh formats twice)
++extern "C" u32 aurora_ttyd_vtx_epoch;
++u32 aurora_ttyd_vtx_epoch = 1;
++
+ void GXSetVtxDesc(GXAttr attr, GXAttrType type) {
++  ++aurora_ttyd_vtx_epoch;
+   const u32 oldVcdLo = __gx->vcdLo;
+   const u32 oldVcdHi = __gx->vcdHi;
+   const u8 oldHasNrms = __gx->hasNrms;
+@@ -206,6 +211,7 @@ void GXSetSourceVtxDesc(GXAttr attr, GXAttrType type) {
+ }
+ 
+ void GXSetVtxDescv(GXVtxDescList* list) {
++  ++aurora_ttyd_vtx_epoch;
+   const u32 oldVcdLo = __gx->vcdLo;
+   const u32 oldVcdHi = __gx->vcdHi;
+   const u8 oldHasNrms = __gx->hasNrms;
+@@ -231,6 +237,7 @@ void GXSetVtxDescv(GXVtxDescList* list) {
+ }
+ 
+ void GXClearVtxDesc() {
++  ++aurora_ttyd_vtx_epoch;
+   __gx->vcdLo = 0;
+   SET_REG_FIELD(0, __gx->vcdLo, 2, 9, 1); // GX_VA_POS = GX_DIRECT
+   __gx->vcdHi = 0;
+@@ -240,6 +247,7 @@ void GXClearVtxDesc() {
+ }
+ 
+ void GXSetVtxAttrFmt(GXVtxFmt vtxfmt, GXAttr attr, GXCompCnt cnt, GXCompType type, u8 frac) {
++  ++aurora_ttyd_vtx_epoch;
+   CHECK(vtxfmt >= GX_VTXFMT0 && vtxfmt < GX_MAX_VTXFMT, "invalid vtxfmt {}", underlying(vtxfmt));
+   CHECK(attr >= GX_VA_POS && attr < GX_VA_MAX_ATTR, "invalid attr {}", underlying(attr));
+ 
+@@ -259,6 +267,7 @@ void GXSetVtxAttrFmt(GXVtxFmt vtxfmt, GXAttr attr, GXCompCnt cnt, GXCompType typ
+ }
+ 
+ void GXSetVtxAttrFmtv(GXVtxFmt vtxfmt, const GXVtxAttrFmtList* list) {
++  ++aurora_ttyd_vtx_epoch;
+   CHECK(vtxfmt >= GX_VTXFMT0 && vtxfmt < GX_MAX_VTXFMT, "invalid vtxfmt {}", underlying(vtxfmt));
+   CHECK(list != nullptr, "null vtx attr fmt list");
+ 
+@@ -297,10 +306,10 @@ u8 g_vitaArrayValid[16];
  // The array's base (GX_LOAD_AURORA_ARRAYBASE) and stride (CP), in one write (03.84; it was eight).
  static void write_array(u32 cpIdx, const void* data, u32 size, u8 stride, bool le) {
    const u16 sub = static_cast<u16>(GX_LOAD_AURORA_ARRAYBASE | cpIdx);
@@ -85,6 +141,59 @@ index 45c84c4..6f7b4ea 100644
                           u8(size >> 24), u8(size >> 16), u8(size >> 8), u8(size), u8(le ? 1 : 0),
                           0x08, u8(CP_REG_ARRAYSTRIDE_ID | cpIdx), 0, 0, 0, stride};
    GX_WRITE_DATA(packet, sizeof packet);
+@@ -328,6 +337,7 @@ extern "C" void GXVitaFlushMatrixArrays() {
+ }
+ 
+ void GXSetArray(GXAttr attr, const void* data, u32 size, u8 stride, bool le) {
++  ++aurora_ttyd_vtx_epoch;
+   GXAttr cpAttr = static_cast<GXAttr>(attr);
+   if (attr == GX_VA_NBT) {
+     cpAttr = GX_VA_NRM;
+diff --git a/aurora-main/lib/dolphin/gx/GXPixel.cpp b/aurora-main/lib/dolphin/gx/GXPixel.cpp
+index 52b77a1..9541c8e 100644
+--- a/aurora-main/lib/dolphin/gx/GXPixel.cpp
++++ b/aurora-main/lib/dolphin/gx/GXPixel.cpp
+@@ -1,10 +1,27 @@
++#include <cstring>
+ #include "gx.hpp"
+ #include "__gx.h"
+ 
+ #include <cmath>
+ 
+ extern "C" {
++// ttyd-vita: the game sets the same fog again before each draw; its registers are kept.
+ void GXSetFog(GXFogType type, float startZ, float endZ, float nearZ, float farZ, GXColor color) {
++  struct Asked {
++    GXFogType type;
++    float z[4];
++    GXColor color;
++  };
++  static_assert(sizeof(Asked) == 24);
++  static Asked s_last;
++  static u32 s_regs[5];
++  const Asked asked{type, {startZ, endZ, nearZ, farZ}, color};
++  if (s_regs[0] != 0 && std::memcmp(&asked, &s_last, sizeof asked) == 0) {
++    for (const u32 reg : s_regs)
++      GX_WRITE_RAS_REG(reg);
++    __gx->bpSent = 1;
++    return;
++  }
+   // Compute fog coefficients matching SDK.
+   const bool orthographic = (static_cast<u32>(type) & 0x8u) != 0;
+   f32 a = 0.0f;
+@@ -85,6 +102,12 @@ void GXSetFog(GXFogType type, float startZ, float endZ, float nearZ, float farZ,
+   SET_REG_FIELD(0, fogclr, 8, 16, color.r);
+   SET_REG_FIELD(0, fogclr, 8, 24, 0xF2);
+ 
++  s_last = asked;
++  s_regs[0] = fog0;
++  s_regs[1] = fog1;
++  s_regs[2] = fog2;
++  s_regs[3] = fog3;
++  s_regs[4] = fogclr;
+   GX_WRITE_RAS_REG(fog0);
+   GX_WRITE_RAS_REG(fog1);
+   GX_WRITE_RAS_REG(fog2);
 diff --git a/aurora-main/lib/dolphin/gx/GXTexture.cpp b/aurora-main/lib/dolphin/gx/GXTexture.cpp
 index 9753983..0026bf5 100644
 --- a/aurora-main/lib/dolphin/gx/GXTexture.cpp
@@ -194,10 +303,40 @@ index 7633ec8..fcf7d44 100644
  
  void GXSetScissorBoxOffset(s32 x_off, s32 y_off) {
 diff --git a/aurora-main/lib/dolphin/gx/GXVert.cpp b/aurora-main/lib/dolphin/gx/GXVert.cpp
-index 5f26767..83e5ab1 100644
+index 5f26767..a6ca8cb 100644
 --- a/aurora-main/lib/dolphin/gx/GXVert.cpp
 +++ b/aurora-main/lib/dolphin/gx/GXVert.cpp
-@@ -622,7 +622,9 @@ u32 GXVitaBeginCensus2(uintptr_t* callers, u32* calls, u32* verts, u32* layout,
+@@ -17,6 +17,21 @@ static GXVtxFmt sBeginVtxFmt = GX_VTXFMT0;
+ static bool sInBegin = false;
+ static GXAttr sWriteAttr = GX_VA_NULL;
+ static u32 sWriteAttrComps = 0;
++// ttyd-vita: that game (as most of the GameCube's) never calls GXEnd, which is empty there; here it is where a draw
++// becomes a native one. The last vertex of a GXBegin ends it.
++extern "C" int aurora_ttyd_auto_end;
++int aurora_ttyd_auto_end = 1;
++static u32 sVertsLeft = 0;
++#ifdef TTYD_PC_N2D // the PC build draws natively without the thread, to look at it
++static inline bool native_threaded() { return true; }
++#else
++static inline bool native_threaded() { return aurora::gx::fifo::threaded(); }
++#endif
++extern "C" void GXEnd(void);
++static inline void vertex_written() {
++  if (sVertsLeft != 0 && --sVertsLeft == 0)
++    GXEnd();
++}
+ 
+ namespace {
+ 
+@@ -358,6 +373,7 @@ static void advance_attr(GXAttr attr, u32 compsWritten) {
+ 
+   if (sWriteAttr == GX_VA_NULL) {
+     reset_attr_writer();
++    vertex_written();
+   }
+ }
+ 
+@@ -622,7 +638,9 @@ u32 GXVitaBeginCensus2(uintptr_t* callers, u32* calls, u32* verts, u32* layout,
    return n;
  }
  
@@ -207,8 +346,176 @@ index 5f26767..83e5ab1 100644
    CHECK(!sInBegin, "GXBegin: called without matching GXEnd");
    if (aurora_vita_begin_census)
      vita_begin_note(reinterpret_cast<uintptr_t>(__builtin_return_address(0)), nVerts);
+@@ -648,6 +666,146 @@ void GXBegin(GXPrimitive primitive, GXVtxFmt vtxFmt, u16 nVerts) {
+   sInBegin = true;
+   ensure_vtx_cache(vtxFmt);
+   reset_attr_writer();
++  sVertsLeft = aurora_ttyd_auto_end ? nVerts : 0;
++}
++
++// ttyd-vita NATIVE MODELS: the polygons of one part of a character (a few fans of vertices, each four 16-bit indices)
++// as one native draw. The game sets the arrays and formats as always (positions and normals of three floats, RGBA8
++// colours, texture coordinates of two floats); the original draw goes along for what the native one can't do.
++static constexpr u32 kFanQuads = 192, kFanOrig = 8192;
++extern int aurora_vita_auto_immediate;
++static u8 s_fanPacket[14 + kFanQuads * 4 * 36], s_fanOrig[kFanOrig];
++static u32 s_fanQ, s_fanO, s_fanVerts;
++static u8 s_fanTex, s_fanMap[4];
++static bool s_fanBad, s_fanAllQuads;
++extern const void* g_vitaArrayBase[16];
++extern u32 g_vitaArraySize[16];
++extern u8 g_vitaArrayLe[16];
++extern u8 g_vitaArrayValid[16];
++static void fans_start() {
++  s_fanQ = 0;
++  s_fanO = 3;
++  s_fanVerts = 0;
++  s_fanAllQuads = true;
++}
++extern "C" int GXTtydFansBegin(int texture) {
++  if (!aurora_ttyd_auto_end || !aurora_vita_auto_immediate || aurora::gx::fifo::in_display_list() || !native_threaded())
++    return 0;
++  const u8 attrs[4] = {0, u8(GX_VA_NRM - GX_VA_POS), u8(GX_VA_CLR0 - GX_VA_POS), u8(GX_VA_TEX0 - GX_VA_POS)};
++  for (u32 i = 0; i < (texture ? 4u : 3u); ++i)
++    if (!g_vitaArrayValid[attrs[i]] || g_vitaArrayBase[attrs[i]] == nullptr)
++      return 0;
++  sInBegin = false;
++  sVertsLeft = 0;
++  if (__gx->dirtyState != 0)
++    __GXSetDirtyState();
++  if (*reinterpret_cast<u32*>(&__gx->vNum) != 0)
++    __GXSendFlushPrim();
++  std::memcpy(s_fanMap, attrs, 4);
++  s_fanTex = u8(texture);
++  s_fanBad = false;
++  fans_start();
++  return 1;
++}
++static void fans_send() {
++  if (s_fanVerts == 0)
++    return;
++  ++aurora_ttyd_counts[6];
++  if (s_fanAllQuads) { // (the same triangles as the fans, in one draw)
++    s_fanOrig[0] = GX_QUADS | GX_VTXFMT0;
++    s_fanOrig[1] = u8(s_fanVerts >> 8);
++    s_fanOrig[2] = u8(s_fanVerts);
++  }
++  const u8* orig = s_fanAllQuads ? s_fanOrig : s_fanOrig + 3;
++  const u32 origLen = s_fanAllQuads ? s_fanO : s_fanO - 3;
++  u8* h = s_fanPacket;
++  h[0] = GX_LOAD_AURORA;
++  h[1] = u8(GX_LOAD_AURORA_NATIVE_IMMEDIATE >> 8);
++  h[2] = u8(GX_LOAD_AURORA_NATIVE_IMMEDIATE);
++  h[3] = u8(s_fanQ >> 8);
++  h[4] = u8(s_fanQ);
++  h[5] = 1 | 4;
++  h[6] = u8(origLen >> 24);
++  h[7] = u8(origLen >> 16);
++  h[8] = u8(origLen >> 8);
++  h[9] = u8(origLen);
++  std::memset(h + 10, 0, 4);
++  aurora::gx::fifo::write_data(h, 14 + s_fanQ * 4 * 36);
++  aurora::gx::fifo::write_data(orig, origLen);
++  aurora::gx::fifo::publish_batched();
++  fans_start();
++}
++// One fan: n corners, each index the low half of a big-endian word (a pointer to that half).
++extern "C" void GXTtydFan(const u16* pos, const u16* nrm, const u16* clr, const u16* tex, u32 n) {
++  if (n < 3 || n > 64 || s_fanBad) {
++    s_fanBad |= n > 64;
++    return;
++  }
++  const bool four = n == 4;
++  if (s_fanQ + n / 2 > kFanQuads || s_fanO + n * 8 + 3 > kFanOrig || (s_fanVerts != 0 && s_fanAllQuads != four))
++    fans_send();
++  if (s_fanVerts == 0)
++    s_fanAllQuads = four;
++  u32 v[64][9]; // position, texture coordinates, colour, normal: all big-endian
++  u8* o = s_fanOrig + s_fanO;
++  if (!four) {
++    *o++ = GX_TRIANGLEFAN | GX_VTXFMT0;
++    *o++ = u8(n >> 8);
++    *o++ = u8(n);
++  }
++  const auto* pb = static_cast<const u8*>(g_vitaArrayBase[s_fanMap[0]]);
++  const auto* nb = static_cast<const u8*>(g_vitaArrayBase[s_fanMap[1]]);
++  const auto* cb = static_cast<const u8*>(g_vitaArrayBase[s_fanMap[2]]);
++  const auto* tb = static_cast<const u8*>(g_vitaArrayBase[s_fanMap[3]]);
++  const bool ple = g_vitaArrayLe[s_fanMap[0]] != 0, nle = g_vitaArrayLe[s_fanMap[1]] != 0, tle = g_vitaArrayLe[s_fanMap[3]] != 0;
++  const auto words = [](u32* d, const u8* s, u32 count, bool le) {
++    std::memcpy(d, s, count * 4);
++    if (le)
++      for (u32 i = 0; i < count; ++i)
++        d[i] = __builtin_bswap32(d[i]);
++  };
++  for (u32 i = 0; i < n; ++i, pos += 2, nrm += 2, clr += 2) {
++    const u32 pi = __builtin_bswap16(*pos), ni = __builtin_bswap16(*nrm), ci = __builtin_bswap16(*clr);
++    if (pi * 12 + 12 > g_vitaArraySize[s_fanMap[0]] || ni * 12 + 12 > g_vitaArraySize[s_fanMap[1]] ||
++        ci * 4 + 4 > g_vitaArraySize[s_fanMap[2]]) {
++      s_fanBad = true;
++      return;
++    }
++    words(v[i], pb + pi * 12, 3, ple);
++    words(v[i] + 6, nb + ni * 12, 3, nle);
++    std::memcpy(&v[i][5], cb + ci * 4, 4);
++    std::memcpy(o, pos, 2);
++    std::memcpy(o + 2, nrm, 2);
++    std::memcpy(o + 4, clr, 2);
++    o += 6;
++    v[i][3] = v[i][4] = 0;
++    if (s_fanTex) {
++      const u32 ti = __builtin_bswap16(*tex);
++      if (ti * 8 + 8 > g_vitaArraySize[s_fanMap[3]]) {
++        s_fanBad = true;
++        return;
++      }
++      words(v[i] + 3, tb + ti * 8, 2, tle);
++      std::memcpy(o, tex, 2);
++      o += 2;
++      tex += 2;
++    }
++  }
++  s_fanO = u32(o - s_fanOrig);
++  s_fanVerts += n;
++  u8* q = s_fanPacket + 14 + s_fanQ * 4 * 36;
++  for (u32 k = 1; k + 1 < n; k += 2, q += 4 * 36, ++s_fanQ) {
++    std::memcpy(q, v[0], 36);
++    std::memcpy(q + 36, v[k], 72);
++    std::memcpy(q + 108, v[k + 2 < n ? k + 2 : k + 1], 36);
++  }
++}
++// 0: an index was out of its array (the caller draws it all as always).
++extern "C" int GXTtydFansEnd() {
++  if (s_fanBad)
++    return 0;
++  fans_send();
++  return 1;
+ }
+ 
+ // tww-vita 03.38 AUTO NATIVE IMMEDIATE: a GXBegin/GXEnd draw with only a direct position, an
+@@ -727,7 +885,7 @@ static bool vita_auto_immediate() {
+     ++st[2];
+     return false;
+   }
+-  if (aurora::gx::fifo::in_display_list() || !aurora::gx::fifo::threaded()) {
++  if (aurora::gx::fifo::in_display_list() || !native_threaded()) {
+     ++st[4];
+     return false;
+   }
+@@ -1352,8 +1510,10 @@ u32 aurora_vita_fast_vertex_writes = 0;
+ static inline void fast_advance(const AttrCacheEntry& entry) {
+   sWriteAttr = entry.next;
+   sWriteAttrComps = 0;
+-  if (sWriteAttr == GX_VA_NULL)
++  if (sWriteAttr == GX_VA_NULL) {
+     reset_attr_writer();
++    vertex_written();
++  }
+ }
+ static inline u32 be_f32(f32 v) {
+   u32 bits;
 diff --git a/aurora-main/lib/gfx/common.cpp b/aurora-main/lib/gfx/common.cpp
-index c39194b..2cc86a9 100644
+index c39194b..e93d5e9 100644
 --- a/aurora-main/lib/gfx/common.cpp
 +++ b/aurora-main/lib/gfx/common.cpp
 @@ -76,10 +76,10 @@ struct Command {
@@ -243,6 +550,28 @@ index c39194b..2cc86a9 100644
          .wrapS = sampler.wrapS,
          .wrapT = sampler.wrapT,
          .minFilter = sampler.minFilter,
+@@ -2377,7 +2375,7 @@ const TextureBindGroup* find_bind_group(BindGroupRef id) {
+   return it->second.bindGroup.get();
+ }
+ 
+-#ifdef TWW_GXM_RUNTIME_SHADERS
++#if defined(TWW_GXM_RUNTIME_SHADERS) || defined(TTYD_PC_N2D)
+ const TextureBindGroup* reuse_static_bind_group(BindGroupRef id) noexcept {
+   const auto it = g_cachedBindGroups.find(id);
+   if (it == g_cachedBindGroups.end() || it->second.transient)
+diff --git a/aurora-main/lib/gfx/common.hpp b/aurora-main/lib/gfx/common.hpp
+index 8d66470..da6f38c 100644
+--- a/aurora-main/lib/gfx/common.hpp
++++ b/aurora-main/lib/gfx/common.hpp
+@@ -479,7 +479,7 @@ struct TextureBindGroup {
+ 
+ BindGroupRef bind_group_ref(TextureBindGroup&& group);
+ const TextureBindGroup* find_bind_group(BindGroupRef id);
+-#ifdef TWW_GXM_RUNTIME_SHADERS
++#if defined(TWW_GXM_RUNTIME_SHADERS) || defined(TTYD_PC_N2D)
+ const TextureBindGroup* reuse_static_bind_group(BindGroupRef id) noexcept;
+ #endif
+ 
 diff --git a/aurora-main/lib/gfx/texture.cpp b/aurora-main/lib/gfx/texture.cpp
 index 2a1887c..056192e 100644
 --- a/aurora-main/lib/gfx/texture.cpp
@@ -360,7 +689,7 @@ index a7b1a11..0ba35db 100644
    }
  #else
 diff --git a/aurora-main/lib/gl/gl.cpp b/aurora-main/lib/gl/gl.cpp
-index 6d26802..963b629 100644
+index 6d26802..78429bb 100644
 --- a/aurora-main/lib/gl/gl.cpp
 +++ b/aurora-main/lib/gl/gl.cpp
 @@ -667,6 +667,8 @@ Texture::~Texture() {
@@ -372,11 +701,171 @@ index 6d26802..963b629 100644
    return std::make_shared<Texture>(std::max(width, 1u), std::max(height, 1u), std::max(mips, 1u), format, label);
  }
  
+@@ -1515,6 +1517,86 @@ void main() { native_output = native_color; }
+   glBindVertexArray(g_state.emptyVao);
+ }
+ 
++#ifdef TTYD_PC_N2D
++// ttyd-vita: the PC build's form of the GXM renderer's draw_native_2d (programs 9 and 10 of gxm/utility), to look at
++// what the console draws natively.
++void draw_native_2d(const void* vertices, const void* indices, uint32_t indexCount, unsigned) noexcept {
++  if (!aurora::native_frame_drawing_allowed() || !indexCount)
++    return;
++  static std::shared_ptr<Program> program;
++  static GLuint vao, vbo, ibo;
++  constexpr GLsizei Stride = 44;
++  if (!program) {
++    ProgramDesc desc;
++    desc.label = "Native 2D";
++    desc.vertex = vertex_source(R"(
++layout(location=0) in vec4 position_in;
++layout(location=1) in vec2 uv_in;
++layout(location=2) in vec4 color_in;
++layout(location=3) in vec4 black_in;
++layout(location=4) in vec4 white_in;
++layout(location=5) in vec4 params_in;
++layout(location=6) in vec4 test_in;
++out vec2 uv; out vec4 color, black, white, params, test;
++void main() {
++  gl_Position = vec4(position_in.x, -position_in.y, position_in.zw);
++  uv = uv_in; color = color_in; black = black_in; white = white_in; params = params_in; test = test_in;
++})");
++    desc.fragment = fragment_source(R"(
++in vec2 uv; in vec4 color, black, white, params, test;
++uniform sampler2D tex0; uniform sampler2D tex1;
++layout(location=0) out vec4 result;
++float cmp(float c, float a, float r) {
++  return c < 0.5 ? 0.0 : c < 1.5 ? (a < r ? 1.0 : 0.0) : c < 2.5 ? (a == r ? 1.0 : 0.0) : c < 3.5 ? (a <= r ? 1.0 : 0.0) :
++         c < 4.5 ? (a > r ? 1.0 : 0.0) : c < 5.5 ? (a != r ? 1.0 : 0.0) : c < 6.5 ? (a >= r ? 1.0 : 0.0) : 1.0;
++}
++void main() {
++  vec4 t0 = texture(tex0, uv), t1 = texture(tex1, uv);
++  vec4 c = vec4(mix(t0.rgb, t1.rgb, params.x), mix(mix(1.0, t0.a, params.z), mix(1.0, t1.a, params.w), params.y));
++  c = mix(black, white, c) * color;
++  float code = floor(test.x * 255.0 + 0.5);
++  if (code > 127.5) {
++    float av = floor(clamp(c.a, 0.0, 1.0) * 255.0 + 0.5), low = code - 128.0, op = floor(low / 8.0);
++    float r0 = cmp(low - op * 8.0, av, floor(test.y * 255.0 + 0.5));
++    float r1 = cmp(floor(test.z * 255.0 + 0.5), av, floor(test.w * 255.0 + 0.5));
++    float keep = op < 0.5 ? r0 * r1 : op < 1.5 ? max(r0, r1) : op < 2.5 ? abs(r0 - r1) : 1.0 - abs(r0 - r1);
++    if (keep < 0.5) discard;
++  }
++  result = c;
++})");
++    desc.samplers.emplace_back("tex0", 0);
++    desc.samplers.emplace_back("tex1", 1);
++    program = std::make_shared<Program>(std::move(desc));
++  }
++  use_program(program->get());
++  if (!vao) {
++    glGenVertexArrays(1, &vao);
++    glGenBuffers(1, &vbo);
++    glGenBuffers(1, &ibo);
++    glBindVertexArray(vao);
++    glBindBuffer(GL_ARRAY_BUFFER, vbo);
++    glVertexAttribPointer(0, 4, GL_FLOAT, GL_FALSE, Stride, nullptr);
++    glVertexAttribPointer(1, 2, GL_FLOAT, GL_FALSE, Stride, reinterpret_cast<void*>(16));
++    for (int i = 0; i < 5; ++i)
++      glVertexAttribPointer(2 + i, 4, GL_UNSIGNED_BYTE, GL_TRUE, Stride, reinterpret_cast<void*>(size_t(24 + 4 * i)));
++    for (unsigned i = 0; i < 7; ++i)
++      glEnableVertexAttribArray(i);
++  } else
++    glBindVertexArray(vao);
++  const auto* idx = static_cast<const uint16_t*>(indices);
++  uint32_t top = 0;
++  for (uint32_t i = 0; i < indexCount; ++i)
++    top = std::max<uint32_t>(top, idx[i]);
++  glBindBuffer(GL_ARRAY_BUFFER, vbo);
++  glBufferData(GL_ARRAY_BUFFER, size_t(top + 1) * Stride, vertices, GL_STREAM_DRAW);
++  glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, ibo);
++  glBufferData(GL_ELEMENT_ARRAY_BUFFER, size_t(indexCount) * 2, indices, GL_STREAM_DRAW);
++  glDrawElements(GL_TRIANGLES, GLsizei(indexCount), GL_UNSIGNED_SHORT, nullptr);
++  glBindVertexArray(g_state.vao);
++  glBindBuffer(GL_ARRAY_BUFFER, 0);
++}
++#endif
++
+ void draw_native_material_geometry(const AuroraNativeMaterialGeometry& geometry, GLuint program, const AuroraNativeUniforms& uniforms) noexcept {
+   if (!aurora::native_frame_drawing_allowed() || !geometry.index_count)
+     return;
 diff --git a/aurora-main/lib/gx/command_processor.cpp b/aurora-main/lib/gx/command_processor.cpp
-index c4cbc68..3903f31 100644
+index c4cbc68..d91f36b 100644
 --- a/aurora-main/lib/gx/command_processor.cpp
 +++ b/aurora-main/lib/gx/command_processor.cpp
-@@ -3730,6 +3730,9 @@ static DrawStep handle_merged_run(u8 cmd, GXPrimitive prim, u16 firstCount, u32
+@@ -37,6 +37,9 @@
+ #include <optional>
+ #include <vector>
+ 
++namespace aurora::gx {
++Fog vita_fog_uniform(); // 03.41 shader_info.cpp
++}
+ #ifdef __vita__
+ #include <psp2/kernel/processmgr.h>
+ #include "../vita_wall.hpp"
+@@ -47,7 +50,6 @@
+ // 13-18 an unmerged draw's arrays, pipeline, textures, bind groups, uniforms, record (sampled);
+ // 19 frame render, 20 present (every frame, aurora.cpp).
+ namespace aurora::gx {
+-Fog vita_fog_uniform(); // 03.41 shader_info.cpp
+ extern int g_vitaFog;   // shader.cpp FOG setting: 0 full, 1 no range adjustment, 2 off
+ }
+ 
+@@ -768,7 +770,11 @@ static DrawStep handle_draw(u8 cmd, const u8* data, u32& pos, u32 size, bool big
+ static bool handle_aurora(const u8* data, u32& pos, u32 size, bool bigEndian);
+ #ifdef TWW_GXM_RUNTIME_SHADERS
+ static DrawStep handle_prepared_shape(const void* data);
++#endif
++#if defined(TWW_GXM_RUNTIME_SHADERS) || defined(TTYD_PC_N2D)
+ static DrawStep vita_native_particle(const u8* draw);
++#endif
++#ifdef TWW_GXM_RUNTIME_SHADERS
+ #ifdef __vita__
+ extern std::atomic<unsigned long long> g_vitaCensusDraws;
+ // 02.51: register commands seen by the worker: bp, bp unchanged, cp, cp unchanged, xf, aurora.
+@@ -776,7 +782,7 @@ unsigned long long g_vitaCensusCmd[6];
+ #endif
+ static void handle_prepared_material(u32 index);
+ #endif
+-#ifdef TWW_GXM_RUNTIME_SHADERS
++#if defined(TWW_GXM_RUNTIME_SHADERS) || defined(TTYD_PC_N2D)
+ // 03.33 NATIVE QUAD CACHE: bumped by every command that can change the state a native quad reads
+ // (textures, raster, matrices); TEV colour registers (BP 0xE0-0xE7) and native quads do not.
+ static u32 s_n2dStateGen = 1;
+@@ -1014,7 +1020,7 @@ uint32_t process(const u8* data, u32 size, bool bigEndian) {
+     }
+ 
+     case GX_LOAD_AURORA: {
+-#ifdef TWW_GXM_RUNTIME_SHADERS
++#if defined(TWW_GXM_RUNTIME_SHADERS) || defined(TTYD_PC_N2D)
+       const unsigned long long tokT0 = ::aurora::gx::g_vitaWorkerProf ? sceKernelGetProcessTimeWide() : 0ull;
+       // 03.22 NATIVE PARTICLES: handled here so a full batch can retry the whole command.
+       if (size - pos >= 85 && read_u16(data + pos, bigEndian) == GX_LOAD_AURORA_NATIVE_PARTICLE) {
+@@ -1145,6 +1151,7 @@ uint32_t process(const u8* data, u32 size, bool bigEndian) {
+         vita_vprof_token(4, tokT0);
+         continue;
+       }
++#ifdef TWW_GXM_RUNTIME_SHADERS
+       if (size - pos >= 10 && read_u16(data + pos, bigEndian) == GX_LOAD_AURORA_PREPARED_SHAPE) {
+         VITA_N2D_GEN();
+         const auto address = read_u64(data + pos + 2, bigEndian);
+@@ -1154,6 +1161,7 @@ uint32_t process(const u8* data, u32 size, bool bigEndian) {
+         vita_vprof_token(3, tokT0);
+         continue;
+       }
++#endif
+       if (size - pos >= 2 + 34 && read_u16(data + pos, bigEndian) == GX_LOAD_AURORA_TEXOBJ) {
+         if (!vita_n2d_texobj_same(data + pos + 2))
+           VITA_N2D_GEN();
+@@ -2705,7 +2713,7 @@ static void handle_draw_overrun(u8 cmd, u16 vtxCount, u32 vtxSize, u32 totalVtxB
+ }
+ 
+ // Draw command handler - parses vertices inline and caches results
+-#ifdef TWW_GXM_RUNTIME_SHADERS
++#if defined(TWW_GXM_RUNTIME_SHADERS) || defined(TTYD_PC_N2D)
+ // 04.05: the vertex size of a format, without making it the last one (that dirties the GX state).
+ static u32 calculate_vtx_size_quiet(GXVtxFmt fmt) {
+   if (g_gxState.lastVtxFmt == fmt)
+@@ -3730,6 +3738,9 @@ static DrawStep handle_merged_run(u8 cmd, GXPrimitive prim, u16 firstCount, u32
  }
  #endif
  
@@ -386,7 +875,7 @@ index c4cbc68..3903f31 100644
  static DrawStep handle_draw(u8 cmd, const u8* data, u32& pos, u32 size, bool bigEndian) {
    VITA_ZONE(VZ_GX_DRAW);
  #ifdef __vita__
-@@ -3766,6 +3769,8 @@ static DrawStep handle_draw(u8 cmd, const u8* data, u32& pos, u32 size, bool big
+@@ -3766,6 +3777,8 @@ static DrawStep handle_draw(u8 cmd, const u8* data, u32& pos, u32 size, bool big
      pos += totalVtxBytes;
      return DrawStep::Next;
    }
@@ -395,7 +884,7 @@ index c4cbc68..3903f31 100644
  
  #ifdef __vita__
    vita_dirty_draw(g_gxState.stateDirty);
-@@ -5783,7 +5788,7 @@ static bool world_geometry_layout(const GXVtxDescList* desc, const GXVtxAttrFmtL
+@@ -5783,7 +5796,7 @@ static bool world_geometry_layout(const GXVtxDescList* desc, const GXVtxAttrFmtL
      mapping.nrmIndexCount = 1;
      // J3DShape::makeVtxArrayCmd supplies these strides for VTX1.
      if (i <= GX_VA_NRM)
@@ -404,6 +893,15 @@ index c4cbc68..3903f31 100644
      else if (i <= GX_VA_CLR1)
        mapping.stride = 4;
      else
+@@ -6430,7 +6443,7 @@ std::string read_string(const u8* data, u32& pos, u32 size, bool bigEndian) {
+   return str;
+ }
+ 
+-#ifdef TWW_GXM_RUNTIME_SHADERS
++#if defined(TWW_GXM_RUNTIME_SHADERS) || defined(TTYD_PC_N2D)
+ // 03.13 NATIVE 2D (GXAurora.h GXVitaNativeQuad). A HUD quad costs the GX path a pipeline lookup,
+ // a uniform block, its vertex arrays and a recorded GX draw (~50 us on this thread); here it is its
+ // texture binding and 4 clip-space vertices, and runs of quads with the same texture and state join
 diff --git a/aurora-main/lib/gx/fifo.cpp b/aurora-main/lib/gx/fifo.cpp
 index 105fa1f..1186ad6 100644
 --- a/aurora-main/lib/gx/fifo.cpp
@@ -457,7 +955,7 @@ index f16835b..fcaed99 100644
  // Internal buffer inspection
  const uint8_t* get_buffer_data();
 diff --git a/aurora-main/lib/gx/gx.cpp b/aurora-main/lib/gx/gx.cpp
-index 57dabc5..edede97 100644
+index 57dabc5..c8f6ffa 100644
 --- a/aurora-main/lib/gx/gx.cpp
 +++ b/aurora-main/lib/gx/gx.cpp
 @@ -385,6 +385,18 @@ static u64 digest_source_bytes(const void* data, size_t size) noexcept {
@@ -566,6 +1064,15 @@ index 57dabc5..edede97 100644
    if (exact != g_gxState.copyTextures.end() && copy_ref_matches_texobj(exact->second, obj)) {
      mark_copy_texture_sampled(obj.data, exact->second);
      return &exact->second;
+@@ -1962,7 +2023,7 @@ gfx::PipelinePtr build_pipeline(const PipelineConfig& config, gl::ProgramPtr pro
+   });
+ }
+ 
+-#ifdef TWW_GXM_RUNTIME_SHADERS
++#if defined(TWW_GXM_RUNTIME_SHADERS) || defined(TTYD_PC_N2D)
+ // 03.13 NATIVE 2D: the fixed-function state a GX draw would get from build_pipeline, taken from
+ // the current GX state, for draws that bypass the pipeline (one fixed program, no uniforms).
+ gl::RasterState vita_current_raster(u32& dstAlpha) noexcept {
 @@ -2321,7 +2382,7 @@ static TextureBindGroupCacheKey make_texture_bind_group_cache_key(const ShaderIn
  
      const u32 refState = (tex.ref->isReplacement ? 1u : 0u) | (tex.ref->hasArbitraryMips ? 2u : 0u) |
@@ -576,7 +1083,7 @@ index 57dabc5..edede97 100644
    }
  
 diff --git a/aurora-main/lib/gx/gx.hpp b/aurora-main/lib/gx/gx.hpp
-index 0f9e63d..ddd93a5 100644
+index 0f9e63d..190608c 100644
 --- a/aurora-main/lib/gx/gx.hpp
 +++ b/aurora-main/lib/gx/gx.hpp
 @@ -524,6 +524,7 @@ void clear_copy_texture_cache() noexcept;
@@ -587,6 +1094,66 @@ index 0f9e63d..ddd93a5 100644
  
  // Drops retired GX copy targets so they cannot outlive the destination they were recycled for.
  void prune_copy_texture_pool(const void* dest) noexcept;
+@@ -896,7 +897,7 @@ GXBindGroups build_bind_groups(const ShaderInfo& info
+ #endif
+                                ) noexcept;
+ void notify_copy_texture_created() noexcept;
+-#ifdef TWW_GXM_RUNTIME_SHADERS
++#if defined(TWW_GXM_RUNTIME_SHADERS) || defined(TTYD_PC_N2D)
+ gl::RasterState vita_current_raster(u32& dstAlpha) noexcept;
+ #endif
+ 
+diff --git a/aurora-main/lib/gx/pipeline.cpp b/aurora-main/lib/gx/pipeline.cpp
+index 9143345..28aad90 100644
+--- a/aurora-main/lib/gx/pipeline.cpp
++++ b/aurora-main/lib/gx/pipeline.cpp
+@@ -1,3 +1,6 @@
++#ifdef TTYD_PC_N2D
++#include <aurora/native_frame_gate.hpp>
++#endif
+ #include "pipeline.hpp"
+ 
+ #include "gx_fmt.hpp"
+@@ -199,7 +202,7 @@ extern "C" uint32_t aurora_vita_native_room_take_shader_fallbacks() {
+ }
+ #endif
+ 
+-#ifdef TWW_GXM_RUNTIME_SHADERS
++#if defined(TWW_GXM_RUNTIME_SHADERS) || defined(TTYD_PC_N2D)
+ namespace fifo { // command_processor.cpp
+ extern std::array<gl::RasterState, 256> g_vitaN2dRasters;
+ extern std::atomic<u32> g_vitaN2dRasterCount;
+@@ -227,14 +230,16 @@ static void render_native2d(const DrawData& data, DrawEncodeState& state) {
+     gl::set_blend_color(0.f, 0.f, 0.f, static_cast<float>(data.dstAlpha) / 255.f);
+   gl::draw_native_2d(data.native2dVertices, data.native2dIndices, data.indexCount, data.native2dKind);
+   state.currentPipeline = UINTPTR_MAX;
++#ifdef TWW_GXM_RUNTIME_SHADERS
+   state.boundFixed = 0;
++#endif
+   state.boundTextureBindGroup = nullptr;
+ }
+ #endif
+ 
+ void render(const DrawData& data, DrawEncodeState& state, bool requireReadyPipeline,
+             const gfx::Range* uniformRangeOverride) {
+-#ifdef TWW_GXM_RUNTIME_SHADERS
++#if defined(TWW_GXM_RUNTIME_SHADERS) || defined(TTYD_PC_N2D)
+   if (data.native2dVertices) {
+     render_native2d(data, state);
+     return;
+diff --git a/aurora-main/lib/gx/pipeline.hpp b/aurora-main/lib/gx/pipeline.hpp
+index 5b3d387..7e0f518 100644
+--- a/aurora-main/lib/gx/pipeline.hpp
++++ b/aurora-main/lib/gx/pipeline.hpp
+@@ -19,7 +19,7 @@ struct DrawData {
+   GXBindGroups bindGroups;
+   uint32_t dstAlpha;
+   gfx::port_capture::DrawState capture;
+-#ifdef TWW_GXM_RUNTIME_SHADERS
++#if defined(TWW_GXM_RUNTIME_SHADERS) || defined(TTYD_PC_N2D)
+   const void* residentArrays = nullptr;
+   const void* preparedVertices = nullptr;
+   const void* preparedIndices = nullptr;
 diff --git a/aurora-main/lib/gx/shader.cpp b/aurora-main/lib/gx/shader.cpp
 index 7243aa4..b8ee63c 100644
 --- a/aurora-main/lib/gx/shader.cpp

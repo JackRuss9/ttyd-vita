@@ -67,6 +67,8 @@ static void fatal(const char* what) {
 #endif
 
 extern "C" unsigned aurora_ttyd_counts[8]; // draws, vertices, copies, their pixels, waits (the renderer's and portGxDrain's)
+extern "C" int aurora_ttyd_auto_end;
+extern "C" void GXVitaAutoImmediateStats(uint32_t* out25);
 extern "C" void aurora_VILockAspectRatio(int width, int height);
 extern "C" void portGxForgetTextures(void);
 static bool sParallel;
@@ -108,6 +110,17 @@ extern "C" void portGxReport(char* out, size_t size, unsigned frames) {
     lastBusy = busy, lastCalls = gMeshCounts[2];
 }
 #endif
+// native draws (and their quads) and the ones drawn as always, by reason (command_processor.cpp vita_native_immediate)
+extern "C" void portGxNativeReport(char* out, size_t size, unsigned frames) {
+    uint32_t n[25];
+    GXVitaAutoImmediateStats(n);
+    int len = snprintf(out, size, "native draws %u of %u quads, %u not:", n[0] / (frames ? frames : 1), n[2] / (frames ? frames : 1), n[1] / (frames ? frames : 1));
+    for (int r = 0; r < 20; ++r) {
+        const uint32_t c = r < 16 ? n[3 + r] : n[21 + r - 16];
+        if (c != 0 && len > 0 && size_t(len) < size)
+            len += snprintf(out + len, size - len, " %d:%.1f", r, double(c) / (frames ? frames : 1));
+    }
+}
 extern "C" void portGxTimes(unsigned* endUs, unsigned* waitUs) {
     *endUs = sEndUs, *waitUs = sWaitUs;
     sEndUs = sWaitUs = 0;
@@ -154,6 +167,8 @@ extern "C" int portGxStart(int argc, char** argv) {
     aurora_vita_set_static_texture_reuse(textures);
     aurora_vita_set_material_bindings(textures);
 #endif
+    // characters, pictures and letters as native draws (a native draw is a short message to the renderer's thread)
+    aurora_ttyd_auto_end = getenv("TTYD_NO_NATIVE_DRAWS") == nullptr;
     if (const char* wide = getenv("TTYD_WIDESCREEN"); wide != nullptr && wide[0] == '1')
         aurora_VILockAspectRatio(1778, 1000); // (made of that size from the start; then widescreen_aurora.c)
     const AuroraInfo info = aurora_initialize(argc, argv, &config);
@@ -187,6 +202,9 @@ extern "C" void portGxFrameEnd(void) {
         unsigned* c = aurora_ttyd_counts;
         printf("[stats] frame %u: draws %u, vertices %u, copies %.1f (%u px), waits %.1f, lists %u, immediate %u\n", sFrames, c[0] / 60, c[1] / 60,
                c[2] / 60.0, c[3] / 60, c[4] / 60.0, c[5] / 60, c[6] / 60);
+        char native[300];
+        portGxNativeReport(native, sizeof native, 60);
+        printf("[stats] %s\n", native);
         for (int i = 0; i < 8; ++i) c[i] = 0;
     }
     // $TTYD_GX_SHOTS=N: every Nth frame as a picture (PC, to look at it)
@@ -224,7 +242,9 @@ static void trimTextures() {
 }
 #endif
 
+extern "C" uint32_t aurora_ttyd_vtx_epoch;
 extern "C" void portGxFrameBegin(void) {
+    ++aurora_ttyd_vtx_epoch; // (a mesh's formats are set again each frame)
     if (!sStarted || sInFrame)
         return;
 #ifdef __vita__
@@ -257,7 +277,6 @@ extern "C" void portGxVIConfigure(const void* rm) {
 }
 
 #ifndef __vita__
-extern "C" { int aurora_vita_native_ropes = 0; }
 namespace aurora::gl { bool g_vitaNoCompile = false, g_vitaUnreadyFailed = false; }
 #endif
 

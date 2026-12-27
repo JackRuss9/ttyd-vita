@@ -97,6 +97,18 @@
   `sysWaitDrawSync` en los hechizos que escriben sus vértices. Solo existe en la Vita: no se puede probar en el PC.
 - Sin los avisos de Paper Cut sobre menús que aquí no hay.
 
+## Cambios de la prueba 9
+- El juego no llama a `GXEnd` (en la GameCube está vacío) y el dibujo nativo de tww-vita empieza ahí: ningún personaje, letra ni icono
+  pasaba por él. Ahora el último vértice cierra el dibujo (`aurora_ttyd_auto_end`, GXVert.cpp): 297 de 310 en gor_01. NATIVE DRAWS.
+- Personajes: los abanicos de una pieza van en un solo mensaje con los vértices ya leídos (`GXTtydFans*`, `animFansNative`). Los 13 que
+  quedan por el camino normal: motivo 2 (texturas en otro orden).
+- Mapa: los formatos y listas de vértices solo se ponen si cambian (`mapSetPolygonVtxDescOnce`, `aurora_ttyd_vtx_epoch`), y las texturas de
+  los materiales sin lista guardan su objeto y su sitio (`mapTexNameKept`, `mapTexObjKept`). MATERIAL REUSE.
+- `gx_arrays_pc.c`: lo que es cada puntero se recuerda por trozos de 64 KB (antes, hasta 200 comparaciones, 2.000 veces por fotograma).
+  Niebla igual a la anterior: registros guardados. Sin preparar la textura para compañeros de Paper Mario 64 si no hay ninguno.
+- El PC dibuja también por el camino nativo (`TTYD_PC_N2D` en `b-gl-compat.h`, `draw_native_2d` en gl.cpp): misma imagen que por GX salvo
+  píxeles sueltos de borde en 7 mapas, un combate y la multitud de X-Nauts. Con MATERIAL REUSE, idéntica en 5 mapas.
+
 ## Siguiente
-1. Listas de estado de los materiales ya hechas (`marioStDisp` 14 ms en la plaza), animaciones (12 ms).
+1. Ver en consola lo que ganan las pruebas 8 y 9; después, lo que quede de `marioStDisp` y `animPoseDrawMtx`.
 2. Estados guardados, imágenes de LiveArea, programas USA y JPN.

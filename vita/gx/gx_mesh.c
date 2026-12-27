@@ -116,7 +116,9 @@ static void keep(const void* list, u32 bytes, u32 mask, const MapVcdTable* vcd) 
 #endif
 
 /* The maps' files move, are let go or are read: what was kept of them is not valid any more. */
+unsigned gPortGxMapGen = 1; /* grows with it (mapdrv.c keeps texture objects) */
 void portGxMapsChanged(void) {
+    gPortGxMapGen++;
 #ifdef __vita__
     if (sSeenCount != 0) {
         aurora_vita_unregister_prepared_shapes(&kOwner);
