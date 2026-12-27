@@ -43,6 +43,9 @@ void aurora_vita_set_publish_batch(int bytes);
 void aurora_vita_set_room_arrays(int on);
 void aurora_vita_set_prepared_shapes(int on);
 void aurora_vita_set_native_room(int mode);
+void aurora_vita_set_cmpr_bc1(int on);
+void aurora_vita_set_static_texture_reuse(int on);
+void aurora_vita_set_material_bindings(int on);
 void aurora_vita_render_thread_stats(unsigned long long* waitUs, unsigned long long* busyUs, unsigned long long* waits);
 void aurora_vita_texture_residency(unsigned* used, unsigned* size, unsigned* main, unsigned* phycont, unsigned* textures, unsigned* retired);
 void aurora_vita_world_geometry_stats(uint32_t* stats);
@@ -139,6 +142,12 @@ extern "C" int portGxStart(int argc, char** argv) {
     aurora_vita_set_room_arrays(1); // the maps' meshes stay in the chip's memory (gx_mesh.c)
     aurora_vita_set_prepared_shapes(1);
     aurora_vita_set_native_room(3);
+    // As The Wind Waker's: CMPR textures stay compressed (a fourth to an eighth of the memory), and a texture found once
+    // is not looked for again because of a copy elsewhere.
+    const bool textures = getenv("TTYD_NO_FAST_TEXTURES") == nullptr;
+    aurora_vita_set_cmpr_bc1(textures);
+    aurora_vita_set_static_texture_reuse(textures);
+    aurora_vita_set_material_bindings(textures);
 #endif
     if (const char* wide = getenv("TTYD_WIDESCREEN"); wide != nullptr && wide[0] == '1')
         aurora_VILockAspectRatio(1778, 1000); // (made of that size from the start; then widescreen_aurora.c)

@@ -14,7 +14,7 @@ A native port, in its first steps, of the GameCube game to the PS Vita. It build
 | Disc image | European (`G8MP01`), as `.ciso`, `.iso` or `.gcm`. The other two build, untested |
 | Picture | the GXM renderer of [tww-vita](https://github.com/JackRuss9/tww-vita) |
 | Saves | the game's own memory card |
-| Sound | being tested |
+| Sound | music and effects |
 | Settings | D-pad right + Square in the game (`ux0:data/ttyd/settings.txt`) |
 | Cheats | D-pad left + Circle in the game (`ux0:data/ttyd/cheats.txt`) |
 

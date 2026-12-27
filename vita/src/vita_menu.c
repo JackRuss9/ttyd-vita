@@ -23,7 +23,10 @@ extern float gPortRunSpeed;
 extern int gPortTextSpeed;
 int portFoeHpTest(int hp);
 
-int gVitaTrim = 1; /* gx_aurora.cpp */
+int gVitaTrim = 1;      /* gx_aurora.cpp */
+int gVitaFrameSkip = 1; /* undrawn_pc.c */
+int gVitaExpTimes = 1;  /* gameplus2_pc.c */
+int aurora_vita_shaders_waiting(void);
 
 typedef struct {
     const char *key, *label;
@@ -39,31 +42,38 @@ static const int kSteps[] = {0, 1, 2, 3, 4};
 static const char* const kScreen[] = {"4:3", "16:9"};
 static const char* const kText[] = {"NORMAL", "X2", "X4", "INSTANT"};
 static const char* const kSave[] = {"OFF", "EVERY ROOM", "2 MINUTES", "5 MINUTES", "10 MINUTES"};
+static const char* const kSkip[] = {"OFF", "UP TO 1", "UP TO 2"};
+static const int kTimes[] = {1, 2, 4, 8, 16};
+static const char* const kTimesNames[] = {"X1", "X2", "X4", "X8", "X16"};
 static const int kPercent[] = {0, 10, 20, 30, 40, 50, 60, 70, 80, 90, 100};
 static const int kRun[] = {100, 125, 150};
 #define ONOFF kOff, kOffNames, 2
 #define NUM(a) (int)(sizeof(a) / sizeof((a)[0]))
 
-enum { S_AUTOSAVE, S_MUSIC, S_SCREEN, S_FPS, S_SKIP, S_SOUNDS, S_TEXT, S_BASIC,
-       A_MESHES = S_BASIC, A_SOUND, A_TRIM, A_THREADS, S_COUNT };
+enum { S_AUTOSAVE, S_FRAMESKIP, S_MUSIC, S_SCREEN, S_FPS, S_NOTICE, S_SKIP, S_SOUNDS, S_TEXT, S_BASIC,
+       A_TEXTURES = S_BASIC, A_MESHES, A_SOUND, A_TRIM, A_THREADS, S_COUNT };
 static Item sSettings[S_COUNT] = {
     {"autosave", "AUTOSAVE", kSteps, kSave, 5, 0},
+    {"frame_skip", "FRAME SKIP (GAME SPEED)", kSteps, kSkip, 3, 1},
     {"music_volume", "MUSIC VOLUME", kPercent, NULL, 11, 100},
     {"widescreen", "SCREEN (NEXT START)", kOff, kScreen, 2, 1},
     {"show_fps", "SHOW FPS", ONOFF, 0},
+    {"shader_notice", "SHOW SHADERS BEING COMPILED", ONOFF, 1},
     {"skip_intro", "SKIP INTRO (NEXT START)", ONOFF, 0},
     {"sfx_volume", "SOUND VOLUME", kPercent, NULL, 11, 100},
     {"text_speed", "TEXT SPEED", kSteps, kText, 4, 0},
     /* advanced */
+    {"fast_textures", "FAST TEXTURES (NEXT START)", ONOFF, 1},
     {"map_meshes", "MAP MESHES IN GPU MEMORY (NEXT START)", ONOFF, 1},
     {"sound", "SOUND (NEXT START)", ONOFF, 1},
     {"texture_cleaning", "TEXTURE CLEANING", ONOFF, 1},
     {"threads", "THREE CORES (NEXT START)", ONOFF, 1},
 };
-enum { C_COINS, C_FOES, C_FP, C_HP, C_RUN, C_STAR, C_COUNT };
+enum { C_COINS, C_FOES, C_EXP, C_FP, C_HP, C_RUN, C_STAR, C_COUNT };
 static Item sCheats[C_COUNT] = {
     {"coins", "999 COINS", ONOFF, 0},
     {"weak_enemies", "ENEMIES WITH 1 HP", ONOFF, 0},
+    {"exp_times", "EXPERIENCE (STAR POINTS)", kTimes, kTimesNames, 5, 1},
     {"full_fp", "FP ALWAYS FULL", ONOFF, 0},
     {"full_hp", "HP ALWAYS FULL (AND PARTNERS)", ONOFF, 0},
     {"run_speed_cheat", "RUN SPEED", kRun, NULL, 3, 100},
@@ -164,6 +174,8 @@ static void apply(void) {
     static const int speeds[] = {100, 200, 400, 10000};
     aurora_vita_show_fps = sSettings[S_FPS].value;
     gVitaTrim = sSettings[A_TRIM].value;
+    gVitaFrameSkip = sSettings[S_FRAMESKIP].value;
+    gVitaExpTimes = sCheats[C_EXP].value;
     setPaperCut("autosave", sSettings[S_AUTOSAVE].value);
     setPaperCut("music_volume", sSettings[S_MUSIC].value);
     setPaperCut("sfx_volume", sSettings[S_SOUNDS].value);
@@ -292,6 +304,25 @@ static void draw(void* address, unsigned stride, unsigned width, unsigned height
     int i, rows, y;
     const int x0 = 40, y0 = 40, pad = 14, column = 40 * CELL, w = 54 * CELL + 28;
     if (m == NULL) {
+        /* while programs of the graphics chip are made, the first time in each place, what needs them is not drawn yet */
+        if (sSettings[S_NOTICE].value) {
+            static int shown, quiet;
+            const int waiting = aurora_vita_shaders_waiting();
+            if (waiting > 0) {
+                shown = waiting;
+                quiet = 0;
+            } else if (++quiet > 30) { /* (no flicker between one and the next) */
+                shown = 0;
+            }
+            if (shown > 0) {
+                char v[40];
+                snprintf(v, sizeof v, "COMPILING SHADERS: %d", shown);
+                c.color = 0xff181818;
+                rect(&c, 12, (int)height - 34, (int)strlen(v) * CELL + 16, 22);
+                c.color = 0xffffffff;
+                text(&c, 20, (int)height - 30, v);
+            }
+        }
         return;
     }
     rows = m->count + m->submenu;
@@ -411,6 +442,9 @@ void portVitaMenuStart(void) {
     setenv("TTYD_SHOW_FPS", sSettings[S_FPS].value ? "1" : "0", 1);
     setenv("TTYD_SKIP_INTRO", sSettings[S_SKIP].value ? "1" : "0", 1);
     setenv("TTYD_WIDESCREEN", sSettings[S_SCREEN].value ? "1" : "0", 1);
+    if (!sSettings[A_TEXTURES].value) {
+        setenv("TTYD_NO_FAST_TEXTURES", "1", 1);
+    }
     if (!sSettings[A_MESHES].value) {
         setenv("TTYD_NO_MESHES", "1", 1);
     }

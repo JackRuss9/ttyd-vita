@@ -67,6 +67,22 @@
 - Menús (`vita_menu.c`); solo se escriben la partida, `settings.txt`, `cheats.txt`, los registros y los shaders (`file_pc.c`).
 - `vita_times.c`: reparto del tiempo del hilo del juego en el registro. "loudest" en el registro: 0 es silencio.
 
+## Prueba 6 en consola
+- Prólogo completo, con sonido, sin cierres ni falta de memoria. 60 fps en logos y título, 37-40 en casa de Mario, 21 en el puerto, 15 en
+  la plaza (gor_01), 22 en gor_02, 21-31 en las alcantarillas.
+- Hilo del juego en gor_01: 67 ms (lógica 14, dibujado 36, esperas). Renderizador: 36 ms en el otro núcleo.
+
+## Cambios de la prueba 7
+- `PSVECDistance` y compañía imitaban con software la suma-multiplicación de la GameCube (el Cortex-A9 no la tiene): `vita_math.c`.
+  Con las colisiones sin raíz cuadrada, la mitad de muestras de procesador del juego en gor_01 (ARM en qemu, sin gráficos).
+- Las piezas del mapa fuera de cámara no se dibujan (`partOutOfView`, 15-30 % menos en gor_01 y gor_02; misma imagen en 14 mapas).
+- Reloj del juego por fotogramas (`os_pc.c gameClock`): los personajes enviados a un sitio "llegan" a 20 ms de paseo; a menos de 50 fps
+  se pasaban y volvían sin fin.
+- FRAME SKIP: hasta 1 fotograma sin dibujar cuando va retrasado (`undrawn_pc.c`). CMPR comprimidas y texturas sin rebuscar.
+- Copias del EFB: si la marca no está al usarla, esa memoria ya es de otra textura (posible causa de los "5" en la pared).
+- Tarjeta de capítulo: espejo en cuatro cuadros con borde sujeto (`eff_itemget.c`). Mar del título: el fondo se ensancha en 16:9.
+- Registro: muestreo de los hilos del juego y del renderizador (`vita_times.c`).
+
 ## Siguiente
-1. Con los tiempos de la prueba 6, bajar el coste del hilo del juego en Rogueport.
+1. Con el muestreo de la prueba 7: listas de estado de los materiales ya hechas, animaciones, renderizador en paralelo (copia doble).
 2. Estados guardados, imágenes de LiveArea, programas USA y JPN.

@@ -383,7 +383,7 @@ index 105fa1f..d630c57 100644
  #ifdef __vita__
  // Where the game thread waits for the worker: the call stacks of waits over
 diff --git a/aurora-main/lib/gx/gx.cpp b/aurora-main/lib/gx/gx.cpp
-index 57dabc5..b501aeb 100644
+index 57dabc5..2844e62 100644
 --- a/aurora-main/lib/gx/gx.cpp
 +++ b/aurora-main/lib/gx/gx.cpp
 @@ -385,6 +385,18 @@ static u64 digest_source_bytes(const void* data, size_t size) noexcept {
@@ -471,6 +471,27 @@ index 57dabc5..b501aeb 100644
  static void mark_copy_texture_cache_changed() noexcept {
    bump_texture_state();
    ++s_copyTextureStateRevision;
+@@ -1475,12 +1530,18 @@ GXState::CopyTextureRef* find_copy_texture_for_texobj(const GXTexObj_& obj) noex
+     return nullptr;
+   }
+ 
++  const auto exact = g_gxState.copyTextures.find(obj.data);
++  // ttyd-vita: the game gave the memory of an old copy to a texture of its own (its mark is gone, GXCopyTex): it is
++  // that texture that is meant (a wall of tik_01 showed what an earlier battle had copied).
++  if (exact != g_gxState.copyTextures.end() && std::memcmp(obj.data, kCopyMark, sizeof(kCopyMark)) != 0) {
++    evict_copy_texture(obj.data);
++    return nullptr;
++  }
++
+   if (auto* cached = find_cached_copy_texture(obj.data, obj)) {
+     return cached;
+   }
+ 
+-  const auto exact = g_gxState.copyTextures.find(obj.data);
+-
+   if (exact != g_gxState.copyTextures.end() && copy_ref_matches_texobj(exact->second, obj)) {
+     mark_copy_texture_sampled(obj.data, exact->second);
+     return &exact->second;
 diff --git a/aurora-main/lib/gx/gx.hpp b/aurora-main/lib/gx/gx.hpp
 index 0f9e63d..ddd93a5 100644
 --- a/aurora-main/lib/gx/gx.hpp

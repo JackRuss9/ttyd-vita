@@ -148,6 +148,22 @@ index dd388ab3..5ac63078 100644
  
  typedef void (*VIRetraceCallback)(u32 retraceCount);
  
+diff --git a/libs/musyx/src/musyx/runtime/hw_dolphin.c b/libs/musyx/src/musyx/runtime/hw_dolphin.c
+index 32c402aa..9c90fd10 100644
+--- a/libs/musyx/src/musyx/runtime/hw_dolphin.c
++++ b/libs/musyx/src/musyx/runtime/hw_dolphin.c
+@@ -59,6 +59,11 @@ static void callUserCallback() {
+   salLogicActive = 0;
+ }
+ 
++#ifdef __vita__
++/* (the mixer's own thread: the wall's clock, not the game's, which goes by its frames) */
++long long portRealTime(void);
++#define OSGetTick() ((OSTick)portRealTime())
++#endif
+ /** AI DMA-complete interrupt: advances to the next of the four 0x280-byte output buffers and queues it with AIInitDMA,
+  * records the tick, then runs the frame callback if the DSP has finished its previous frame; otherwise marks it as
+  * waiting for the DSP. */
 diff --git a/libs/musyx/src/musyx/runtime/hw_pc.c b/libs/musyx/src/musyx/runtime/hw_pc.c
 index d44fdf6a..a701f6a5 100644
 --- a/libs/musyx/src/musyx/runtime/hw_pc.c
@@ -427,10 +443,10 @@ index bbab6583..556dc7bd 100644
  /* The 2004 SDK's EURGB60 mode (GXFrameBuf.c); Aurora defines the others. */
  GXRenderModeObj GXEurgb60Hz480IntDf = {
 diff --git a/port/src/aurora/widescreen_aurora.c b/port/src/aurora/widescreen_aurora.c
-index d03bc0f4..c5b954ef 100644
+index d03bc0f4..b634e95a 100644
 --- a/port/src/aurora/widescreen_aurora.c
 +++ b/port/src/aurora/widescreen_aurora.c
-@@ -19,6 +19,11 @@
+@@ -19,7 +19,14 @@
  #include "port/theatre_frame.h"
  #include "port/widescreen.h"
  #include "wide_x.h"
@@ -440,9 +456,12 @@ index d03bc0f4..c5b954ef 100644
 +void VIUnlockAspectRatio(void);
 +#endif
  #include <stdio.h>
++#include <stdlib.h>
++#include "driver/mapdrv.h"
  #if defined(__APPLE__)
  #include <TargetConditionals.h>
-@@ -120,6 +125,10 @@ static float sceneLimit(void) {
+ #endif
+@@ -120,6 +127,10 @@ static float sceneLimit(void) {
      if (angleView() >= 0) {
          return 0.0f; /* bars per camera angle instead (below) */
      }
@@ -453,6 +472,27 @@ index d03bc0f4..c5b954ef 100644
      for (i = 0; i < sizeof(kRoomLimits) / sizeof(kRoomLimits[0]); i++) {
          if (strcmp(gp->currentMapName, kRoomLimits[i].map) == 0) {
              return kRoomLimits[i].widest;
+@@ -395,9 +406,10 @@ static const struct {
+     const char* map;
+     GXColor top, horizon, below; /* the sky at the frame's top, at the horizon, and under it */
+     float horizonY;              /* the horizon's height (game units, 0 top .. 480) */
++    const char* backdrop;        /* the group of the map with its sky */
+ } kVoidFills[] = {
+     /* the prologue's sea (Mario's boat under the title): the dome of sky and the sea end at 4:3 */
+-    {"muj_20", {44, 85, 168, 255}, {38, 77, 148, 255}, {8, 60, 211, 255}, 312.0f},
++    {"muj_20", {44, 85, 168, 255}, {38, 77, 148, 255}, {8, 60, 211, 255}, 312.0f, "S_hai"},
+ };
+ 
+ static void drawVoidFill(CameraId camId, void* param) {
+@@ -452,6 +464,8 @@ static void voidFill(void) {
+     }
+     for (i = 0; i < sizeof(kVoidFills) / sizeof(kVoidFills[0]); i++) {
+         if (strcmp(gp->currentMapName, kVoidFills[i].map) == 0) {
++            /* its backdrop, dome and clouds, ends there too: as much wider as the frame is */
++            mapObjScale(kVoidFills[i].backdrop, gPortWidescreenEdgeScale > 1.0f ? gPortWidescreenEdgeScale : 1.0f, 1.0f, 1.0f);
+             dispEntry(CAMERA_BACKGROUND, -1.0f, 3, drawVoidFill, (void*)i); /* after the map's own background (bgdrv, 0) */
+             return;
+         }
 diff --git a/port/src/common/discover_pc.c b/port/src/common/discover_pc.c
 index b5baccde..aa79d360 100644
 --- a/port/src/common/discover_pc.c
@@ -512,6 +552,23 @@ index 3b200ffd..e0e6539d 100644
  #ifdef _WIN32
      wchar_t* w = path != NULL ? widen(path) : NULL;
      int ok;
+diff --git a/port/src/common/gameplus2_pc.c b/port/src/common/gameplus2_pc.c
+index 9ce91530..9fcd05f1 100644
+--- a/port/src/common/gameplus2_pc.c
++++ b/port/src/common/gameplus2_pc.c
+@@ -964,6 +964,12 @@ int portBattleCoins(int coins) {
+ 
+ int portBattleExp(int exp) {
+     int r = multiplied(exp, "exp_multiplier");
++#ifdef __vita__
++    {
++        extern int gVitaExpTimes; /* the cheats menu (vita_menu.c) */
++        r *= gVitaExpTimes;
++    }
++#endif
+     /* an Archipelago seed's Experience Multiplier (the apworld's experience_multiplier, a percent: 0 to 1000) */
+     const int percent = portApNativeOption(PORT_AP_OPT_EXP_PERCENT);
+     if (percent != 100 && percent >= 0) {
 diff --git a/port/src/common/snapheap_pc.c b/port/src/common/snapheap_pc.c
 index 564a729f..affb453a 100644
 --- a/port/src/common/snapheap_pc.c
@@ -630,6 +687,34 @@ index 4042624d..38bf9215 100644
  
  void portRemakeFighterDraw(int key, float mul) {
      (void)key;
+diff --git a/port/src/headless/platform/undrawn_pc.c b/port/src/headless/platform/undrawn_pc.c
+index a418fd03..e3855fb6 100644
+--- a/port/src/headless/platform/undrawn_pc.c
++++ b/port/src/headless/platform/undrawn_pc.c
+@@ -58,6 +58,23 @@ static int newDrawPass(void) {
+ int portBatterySkipDraw(void) {
+     static int sMode = -1;
+     int skip = 0, newPass;
++#ifdef __vita__
++    { /* the console: frames of the game's run undrawn while it is behind, as a phone's (vita_menu.c FRAME SKIP) */
++        extern int gVitaFrameSkip;
++        int portVitaBehind(void);
++        newPass = newDrawPass();
++        skip = gVitaFrameSkip > 0 && !newPass && sSinceDrawn <= gVitaFrameSkip && portVitaBehind();
++        if (skip) {
++            sSinceDrawn++;
++        } else {
++            sDrawnCount++;
++            sDrawFrames = sSinceDrawn;
++            sSinceDrawn = 1;
++        }
++        sUndrawn = skip;
++        return skip;
++    }
++#endif
+     if (sMode < 0) {
+         const char* v = getenv("TTYD_TEST_UNDRAWN");
+         sMode = v != NULL ? atoi(v) : 0;
 diff --git a/port/src/headless/sdk/dvd_pc.c b/port/src/headless/sdk/dvd_pc.c
 index b46c7c80..5272a908 100644
 --- a/port/src/headless/sdk/dvd_pc.c
@@ -757,7 +842,7 @@ index b46c7c80..5272a908 100644
          fileInfo->cb.transferredSize = (u32)got;
          fileInfo->cb.state = 0;
 diff --git a/port/src/headless/sdk/os_pc.c b/port/src/headless/sdk/os_pc.c
-index 8e5cc25a..25e8d8bd 100644
+index 8e5cc25a..83b5bf02 100644
 --- a/port/src/headless/sdk/os_pc.c
 +++ b/port/src/headless/sdk/os_pc.c
 @@ -26,7 +26,11 @@ u32 OSGetSoundMode(void) { return (u32)*soundModeSetting(); }
@@ -772,6 +857,54 @@ index 8e5cc25a..25e8d8bd 100644
  
  /* OSTime counts timer ticks (bus clock / 4) since 2000-01-01 00:00. */
  #define OS_TIME_EPOCH_UNIX 946684800LL
+@@ -191,7 +195,47 @@ void portFastClockSet(s64 t) {
+     sVirtual = t;
+ }
+ 
++#ifdef __vita__
++/* The game's clock goes by its frames, a field each, whatever they take: its moves are made for steps of a field (an
++ * NPC sent somewhere "arrives" within 20 ms of walking: at 22 frames a second each step was 45 ms, it went past its
++ * place and back for ever). Between frames it follows the real one, up to a field; a wait with no frames at all still
++ * ends (after half a second it runs on). */
++static OSTime sGameClock, sFrameReal, sGameLast;
++static OSTime gameClock(void) {
++    const OSTime field = OS_TIMER_CLOCK / 60, real = realNow();
++    OSTime since;
++    if (sFrameReal == 0) {
++        sGameClock = sGameLast = sFrameReal = real;
++    }
++    since = real - sFrameReal;
++    if (since > field) {
++        const OSTime over = since - 30 * field;
++        since = over > 0 ? field + (over < 300 * field ? over : 300 * field) : field;
++    }
++    if (sGameClock + since > sGameLast) {
++        sGameLast = sGameClock + since;
++    }
++    return sGameLast;
++}
++
++void portVitaClockFrame(void) { /* a retrace (vi_pc.c) */
++    const OSTime field = OS_TIMER_CLOCK / 60;
++    (void)gameClock();
++    sGameClock += field;
++    if (sGameLast > sGameClock) {
++        sGameClock = sGameLast;
++    }
++    sGameLast = sGameClock;
++    sFrameReal = realNow();
++}
++#endif
++
+ OSTime OSGetTime(void) {
++#ifdef __vita__
++    if (!fast()) {
++        return gameClock();
++    }
++#endif
+     if (fast()) {
+         sVirtual += OSMicrosecondsToTicks(1);
+         return sBase + sVirtual;
 diff --git a/port/src/headless/sdk/pad_pc.c b/port/src/headless/sdk/pad_pc.c
 index 4af37894..2b6cfca3 100644
 --- a/port/src/headless/sdk/pad_pc.c
@@ -829,7 +962,7 @@ index fd216038..71792c08 100644
 +
 +#endif
 diff --git a/port/src/headless/sdk/vi_pc.c b/port/src/headless/sdk/vi_pc.c
-index 3df2e81b..50845bd8 100644
+index 3df2e81b..2d7d1b71 100644
 --- a/port/src/headless/sdk/vi_pc.c
 +++ b/port/src/headless/sdk/vi_pc.c
 @@ -43,7 +43,15 @@ static void sleepTicks(OSTime ticks) {
@@ -849,7 +982,54 @@ index 3df2e81b..50845bd8 100644
  
  /* $TTYD_FAST: no waits (one read of the clock, as Aurora's waitUntil) */
  /* (and a clock moved back under the schedule, as Aurora's: a shared battle on the host's clock, a save state,
-@@ -147,8 +155,31 @@ static void paceFrame(void) {
+@@ -97,9 +105,18 @@ static void clockBackNote(OSTime ahead) {
+     sClockBack = 1;
+ }
+ 
++#ifdef __vita__
++/* (the wall's clock: the game's goes by the frames paced here, os_pc.c) */
++#define PACE_CLOCK() ((OSTime)portRealTime())
++#define PACE_PEEK() ((OSTime)portRealTime())
++#else
++#define PACE_CLOCK() OSGetTime()
++#define PACE_PEEK() ((OSTime)portGameClockPeek())
++#endif
++
+ static void waitUntil(OSTime when) {
+     static int sFast = -1;
+-    OSTime now = OSGetTime();
++    OSTime now = PACE_CLOCK();
+     if (sFast < 0) {
+         sFast = getenv("TTYD_FAST") != NULL;
+     }
+@@ -126,29 +143,70 @@ static void waitUntil(OSTime when) {
+ static void paceFrame(void) {
+     paceTestFrame();
+     if (sNextRetrace == 0) {
+-        sNextRetrace = OSGetTime();
++        sNextRetrace = PACE_CLOCK();
+     } else {
+         /* the next frame due further ahead than a field and a half (no slow speed here): the clock moved back, as
+            Aurora's paceFrame (read without moving it: one game's of a shared battle) */
+-        const OSTime ahead = sNextRetrace - (OSTime)portGameClockPeek();
++        const OSTime ahead = sNextRetrace - PACE_PEEK();
+         if (ahead > FIELD_TICKS + FIELD_TICKS / 2) {
+             clockBackNote(ahead);
+-            sNextRetrace = (OSTime)portGameClockPeek();
++            sNextRetrace = PACE_PEEK();
+         }
+     }
+     waitUntil(sNextRetrace);
+     /* After a stall, resynchronize instead of running frames back to back. */
+-    if (OSGetTime() - sNextRetrace > FIELD_TICKS * 4) {
+-        sNextRetrace = OSGetTime();
++    if (PACE_CLOCK() - sNextRetrace > FIELD_TICKS * 4) {
++        sNextRetrace = PACE_CLOCK();
+     } else if (sClockBack) {
+-        sNextRetrace = (OSTime)portGameClockPeek(); /* (read without moving the virtual clock: one game's only) */
++        sNextRetrace = PACE_PEEK(); /* (read without moving the virtual clock: one game's only) */
+     }
+     sClockBack = 0;
      sNextRetrace += FIELD_TICKS;
  }
  
@@ -860,20 +1040,38 @@ index 3df2e81b..50845bd8 100644
 +#include "gx_glue.h"
 +#endif
 +
- void VIWaitForRetrace(void) {
++#ifdef __vita__
++/* The game is behind: the frame to come should have begun over half a field ago (undrawn_pc.c). */
++int portVitaBehind(void) {
++    return sNextRetrace != 0 && (OSTime)portRealTime() - (sNextRetrace - FIELD_TICKS) > FIELD_TICKS / 2;
++}
++void portVitaClockFrame(void);
++#endif
 +#ifdef TTYD_GX_AURORA
-+    portGxFrameEnd();
++int portBatteryUndrawn(void);
++#define UNDRAWN() portBatteryUndrawn()
++#else
++#define UNDRAWN() 0
++#endif
++
+ void VIWaitForRetrace(void) {
++    const int undrawn = UNDRAWN(); /* a frame of the game's not shown: the picture begun waits for the next */
++    (void)undrawn;
++#ifdef TTYD_GX_AURORA
++    if (!undrawn) {
++        portGxFrameEnd();
++    }
 +#endif
 +#ifdef __vita__
 +    portVitaFrameEnd();
 +#endif
      paceFrame();
 +#ifdef TTYD_GX_AURORA
-+    {
++    if (!undrawn) {
 +        void portWidescreenFrame(void); /* 16:9 or 4:3, as the settings and the scene ask (widescreen_aurora.c) */
 +        portWidescreenFrame();
++        portGxFrameBegin();
 +    }
-+    portGxFrameBegin();
 +#endif
 +#ifdef __vita__
 +    portVitaFrameBegin();
@@ -881,7 +1079,17 @@ index 3df2e81b..50845bd8 100644
      if (!portPlatformPoll()) {
          exit(0);
      }
-@@ -177,7 +208,11 @@ void VIWaitForRetrace(void) {
+@@ -165,6 +223,9 @@ void VIWaitForRetrace(void) {
+     portARQPoll();
+     portShotFrame();
+     portFastClockFrame();
++#ifdef __vita__
++    portVitaClockFrame();
++#endif
+     /* MusyX: render the audio of one video frame (null sink). */
+     salPcHeadlessPump(1.0 / portFieldRate());
+     portTraceFrame(sRetraceCount);
+@@ -177,7 +238,11 @@ void VIWaitForRetrace(void) {
      }
  }
  
@@ -1097,6 +1305,136 @@ index c8c2d5a4..c301024a 100644
      /* widescreen: the title's side curtains (on the unscaled fade camera) reach the frame's edges at 16:9 but
       * end short of them wider than that (21:9 and on): moved out from the middle with the frame's width past
       * 16:9, so they keep reaching the edges */
+diff --git a/src/driver/hitdrv.c b/src/driver/hitdrv.c
+index 3e74127c..fec4587b 100644
+--- a/src/driver/hitdrv.c
++++ b/src/driver/hitdrv.c
+@@ -28,6 +28,22 @@
+ #endif
+ 
+ // prototypes for asm stopgap forward references
++#ifdef TARGET_PC
++/* PSVECDistance(end, &hit->centerWorld) > reach + hit->radius, for every surface of the map for each of the frame's
++ * hundred rays: without the call and the root, and with the next surface on its way from memory */
++static inline BOOL outOfReach(const Vec* end, const HitEntry* hit, f32 reach) {
++    const f32 x = end->x - hit->centerWorld.x, y = end->y - hit->centerWorld.y, z = end->z - hit->centerWorld.z;
++    const f32 r = reach + hit->radius;
++#if VERSION >= VERSION_JP
++    __builtin_prefetch(&hit->nextActive->centerWorld);
++#endif
++    return r < 0.0f || x * x + y * y + z * z > r * r;
++}
++#define OUT_OF_REACH(end, hit, reach) outOfReach(end, hit, reach)
++#else
++#define OUT_OF_REACH(end, hit, reach) (PSVECDistance(end, &(hit)->centerWorld) > (reach) + (hit)->radius)
++#endif
++
+ static void hitDamageReturnSet(HitEntry* hit, HitDamageReturn* damage, BOOL recursion);
+ static void hitObjGetPosSub(HitEntry* hit, Vec* position, s32* counter, BOOL recursion);
+ static BOOL chkFilterAttr(HitCheckQuery* query, HitEntry* entry);
+@@ -975,6 +991,7 @@ inline BOOL tempfunc3(HitCheckQuery* query, HitVector* vector) {
+ }
+ 
+ #if VERSION <= VERSION_DEMO_JP
++
+ /** The demo walks every map entry's hit objects (no active list) and has no separate straight-up case. */
+ HitEntry* PORT_HOOKABLE(hitCheckVecFilter)(HitCheckQuery* query, HitFilterCallback callback) {
+     HitVector* vector2;
+@@ -1018,7 +1035,7 @@ HitEntry* PORT_HOOKABLE(hitCheckVecFilter)(HitCheckQuery* query, HitFilterCallba
+                 if (callback != NULL && !callback(query, hit)) {
+                     continue;
+                 }
+-                if (PSVECDistance(&endPos, &hit->centerWorld) > reach + hit->radius) {
++                if (OUT_OF_REACH(&endPos, hit, reach)) {
+                     continue;
+                 }
+                 if (hit->joint->drawMode->cullMode == 1) {
+@@ -1050,7 +1067,7 @@ HitEntry* PORT_HOOKABLE(hitCheckVecFilter)(HitCheckQuery* query, HitFilterCallba
+                 if (callback != NULL && !callback(query, hit2)) {
+                     continue;
+                 }
+-                if (PSVECDistance(&endPos, &hit2->centerWorld) > reach + hit2->radius) {
++                if (OUT_OF_REACH(&endPos, hit2, reach)) {
+                     continue;
+                 }
+                 if (hit2->joint->drawMode->cullMode == 1) {
+@@ -1082,7 +1099,7 @@ HitEntry* PORT_HOOKABLE(hitCheckVecFilter)(HitCheckQuery* query, HitFilterCallba
+                 if (callback != NULL && !callback(query, hit3)) {
+                     continue;
+                 }
+-                if (PSVECDistance(&endPos, &hit3->centerWorld) > reach + hit3->radius) {
++                if (OUT_OF_REACH(&endPos, hit3, reach)) {
+                     continue;
+                 }
+                 if (hit3->joint->drawMode->cullMode == 1) {
+@@ -1151,8 +1168,13 @@ HitEntry* PORT_HOOKABLE(hitCheckVecFilter)(HitCheckQuery* query, HitFilterCallba
+     entry = hitActiveListTop;
+     if (query->targetDir.y == 0.0f) {
+         while (entry != NULL) {
++            #ifdef TARGET_PC /* (the cheaper first: the filters only look) */
++            if (!OUT_OF_REACH(&endPos, entry, reach)) {
++                if (callback == NULL || callback(query, entry)) {
++#else
+             if (callback == NULL || callback(query, entry)) {
+                 if (!(PSVECDistance(&endPos, &entry->centerWorld) > reach + entry->radius)) {
++#endif
+                     if (entry->joint->drawMode->cullMode == 1) {
+                         query->singleSided = 1;
+                     } else {
+@@ -1178,8 +1200,13 @@ HitEntry* PORT_HOOKABLE(hitCheckVecFilter)(HitCheckQuery* query, HitFilterCallba
+     } else if (query->targetDir.x == 0.0f && query->targetDir.z == 0.0f) {
+         if (query->targetDir.y == -1.0f) {
+             while (entry != NULL) {
+-                if (callback == NULL || callback(query, entry)) {
++                #ifdef TARGET_PC /* (the cheaper first: the filters only look) */
++            if (!OUT_OF_REACH(&endPos, entry, reach)) {
++                    if (callback == NULL || callback(query, entry)) {
++#else
++            if (callback == NULL || callback(query, entry)) {
+                     if (!(PSVECDistance(&endPos, &entry->centerWorld) > reach + entry->radius)) {
++#endif
+                         if (entry->joint->drawMode->cullMode == 1) {
+                             query->singleSided = 1;
+                         } else {
+@@ -1203,8 +1230,13 @@ HitEntry* PORT_HOOKABLE(hitCheckVecFilter)(HitCheckQuery* query, HitFilterCallba
+             }
+         } else if (query->targetDir.y == 1.0f) {
+             while (entry != NULL) {
+-                if (callback == NULL || callback(query, entry)) {
++                #ifdef TARGET_PC /* (the cheaper first: the filters only look) */
++            if (!OUT_OF_REACH(&endPos, entry, reach)) {
++                    if (callback == NULL || callback(query, entry)) {
++#else
++            if (callback == NULL || callback(query, entry)) {
+                     if (!(PSVECDistance(&endPos, &entry->centerWorld) > reach + entry->radius)) {
++#endif
+                         if (entry->joint->drawMode->cullMode == 1) {
+                             query->singleSided = 1;
+                         } else {
+@@ -1232,8 +1264,13 @@ HitEntry* PORT_HOOKABLE(hitCheckVecFilter)(HitCheckQuery* query, HitFilterCallba
+     } else {
+     check_entries:
+         while (entry != NULL) {
++            #ifdef TARGET_PC /* (the cheaper first: the filters only look) */
++            if (!OUT_OF_REACH(&endPos, entry, reach)) {
++                if (callback == NULL || callback(query, entry)) {
++#else
+             if (callback == NULL || callback(query, entry)) {
+-                if (!(PSVECDistance(&endPos, &entry->centerWorld) > (reach + entry->radius))) {
++                if (!(PSVECDistance(&endPos, &entry->centerWorld) > reach + entry->radius)) {
++#endif
+                     if (entry->joint->drawMode->cullMode == 1) {
+                         query->singleSided = 1;
+                     } else {
+@@ -1785,7 +1822,7 @@ HitEntry* portHitCheckDownPairs(HitCheckQuery* query, HitFilterCallback callback
+         if (entry != last) {
+             last = entry;
+             ok = (callback == NULL || callback(query, entry)) &&
+-                 !(PSVECDistance(&endPos, &entry->centerWorld) > reach + entry->radius);
++                 !OUT_OF_REACH(&endPos, entry, reach);
+             query->singleSided = entry->joint->drawMode->cullMode == 1 ? 1 : 0;
+         }
+         if (!ok) {
 diff --git a/src/driver/imgdrv.c b/src/driver/imgdrv.c
 index 7937ac3c..575fe7b5 100644
 --- a/src/driver/imgdrv.c
@@ -1111,7 +1449,7 @@ index 7937ac3c..575fe7b5 100644
  					 * pixels); the kept capture samples the same texture */
  					GXAliasCopyTex(buf->address, sh->data->address);
 diff --git a/src/driver/mapdrv.c b/src/driver/mapdrv.c
-index 8171e3b4..1cc66124 100644
+index 8171e3b4..10539e9d 100644
 --- a/src/driver/mapdrv.c
 +++ b/src/driver/mapdrv.c
 @@ -107,6 +107,18 @@ static void portMapRegisterVtxArrays(const MapVcdTable* vcd, const void* dat, u3
@@ -1192,7 +1530,82 @@ index 8171e3b4..1cc66124 100644
      for (j = 0; j < mesh->displayListCount; j++) {
          GXCallDisplayList((void*)mesh->displayLists.packedLists[j].offset, mesh->displayLists.packedLists[j].size);
      }
-@@ -2752,10 +2781,10 @@ static void mapDispMapGrp(CameraId cam, MapObject* obj) {
+@@ -2422,6 +2451,62 @@ u8 portRemakeMapMinAlpha(const MapFileJoint* jt) {
+     return jt != NULL ? remakeMinAlpha(jt) : 0xFF;
+ }
+ #endif
++#if defined(TARGET_PC) && defined(TTYD_GX_AURORA)
++/* A part wholly out of the 3D camera's view is not drawn. The game tests only the objects flagged for it
++ * (MAPOBJ_FLAG_BBOX_CULL, mapDisp): the GameCube's chip dropped the rest cheaply, the PS Vita's processor pays for every
++ * list it reads. The box's centre and half size against the four sides (a tenth wider: a shaken camera) and the eye. */
++static BOOL partOutOfView(CameraId cam, const MapObject* obj) {
++    static int sOff = -1;
++    const MapFileJoint* joint = obj->joints;
++    const CameraEntry* camera;
++    f32 planes[5][3];
++    f32 x, y;
++    Mtx m;
++    Vec c, e;
++    int i, k;
++    if (sOff < 0) {
++        sOff = getenv("TTYD_NO_MAP_CULL") != NULL;
++    }
++    if (sOff || cam != CAMERA_3D || joint->partCount < 1 || (obj->flags & (MAPOBJ_FLAG_BBOX | MAPOBJ_FLAG_OFFSCREEN))) {
++        return FALSE;
++    }
++    camera = camGetPtr(cam);
++    if (camera->projection[3][2] != -1.0f) {
++        return FALSE; /* (no perspective) */
++    }
++    e.x = (joint->bboxMax.x - joint->bboxMin.x) * 0.5f;
++    e.y = (joint->bboxMax.y - joint->bboxMin.y) * 0.5f;
++    e.z = (joint->bboxMax.z - joint->bboxMin.z) * 0.5f;
++    if (!(e.x + e.y + e.z > 0.1f)) {
++        return FALSE; /* (no box in the file) */
++    }
++    c.x = joint->bboxMin.x + e.x;
++    c.y = joint->bboxMin.y + e.y;
++    c.z = joint->bboxMin.z + e.z;
++    PSMTXConcat(camera->view, obj->modelWorldMtx, m);
++    PSMTXMultVec(m, &c, &c);
++    x = camera->projection[0][0];
++    y = camera->projection[1][1];
++    planes[0][0] = x, planes[0][1] = 0.0f, planes[0][2] = camera->projection[0][2] - WIDE_X(1.1f);
++    planes[1][0] = -x, planes[1][1] = 0.0f, planes[1][2] = -camera->projection[0][2] - WIDE_X(1.1f);
++    planes[2][0] = 0.0f, planes[2][1] = y, planes[2][2] = camera->projection[1][2] - 1.1f;
++    planes[3][0] = 0.0f, planes[3][1] = -y, planes[3][2] = -camera->projection[1][2] - 1.1f;
++    planes[4][0] = 0.0f, planes[4][1] = 0.0f, planes[4][2] = -1.0f;
++    for (i = 0; i < 5; i++) {
++        const f32* n = planes[i];
++        f32 d = n[0] * c.x + n[1] * c.y + n[2] * c.z;
++        for (k = 0; k < 3; k++) {
++            const f32 r = n[0] * m[0][k] + n[1] * m[1][k] + n[2] * m[2][k];
++            d += (r < 0.0f ? -r : r) * (k == 0 ? e.x : k == 1 ? e.y : e.z);
++        }
++        if (d < 0.0f) {
++            return TRUE;
++        }
++    }
++    return FALSE;
++}
++#endif
++
+ static void _mapDispMapObj(CameraId cam, MapObject* obj) {
+     CameraEntry* camera;
+     CameraEntry* cur;
+@@ -2443,6 +2528,11 @@ static void _mapDispMapObj(CameraId cam, MapObject* obj) {
+     int remakeUnmark;
+     int remakeGc;
+ #endif
++#if defined(TARGET_PC) && defined(TTYD_GX_AURORA)
++    if (partOutOfView(cam, obj)) {
++        return;
++    }
++#endif
+ #ifdef TARGET_PC
+     /* tests: the draws that follow named by the part's joint (the lighting log, port/gxlog.h) */
+     PORT_GXLOG_NAME(obj->joints != NULL ? obj->joints->name : NULL);
+@@ -2752,10 +2842,10 @@ static void mapDispMapGrp(CameraId cam, MapObject* obj) {
  static void mapDispMapObj_off(CameraId cam, MapObject* obj) {
      u16 left, top, right, bottom;
  
@@ -1205,7 +1618,7 @@ index 8171e3b4..1cc66124 100644
      GXReadBoundingBox(&left, &top, &right, &bottom);
      offscreenAddBoundingBox(obj->offscreenId, left, top, right, bottom);
  }
-@@ -2764,10 +2793,10 @@ static void mapDispMapObj_off(CameraId cam, MapObject* obj) {
+@@ -2764,10 +2854,10 @@ static void mapDispMapObj_off(CameraId cam, MapObject* obj) {
  static void mapDispMapGrp_off(CameraId cam, MapObject* obj) {
      u16 left, top, right, bottom;
  
@@ -1218,7 +1631,7 @@ index 8171e3b4..1cc66124 100644
      GXReadBoundingBox(&left, &top, &right, &bottom);
      offscreenAddBoundingBox(obj->offscreenId, left, top, right, bottom);
  }
-@@ -2860,19 +2889,19 @@ static void _mapDispMapGrp_NoMaterial(CameraId cam, MapObject* obj) {
+@@ -2860,19 +2950,19 @@ static void _mapDispMapGrp_NoMaterial(CameraId cam, MapObject* obj) {
   * draws the object untextured and stores the screen rectangle the GPU reports in obj->screenRect.
   */
  static void mapDispMapObj_bbox(CameraId cam, MapObject* obj) {
@@ -1242,7 +1655,19 @@ index 8171e3b4..1cc66124 100644
      GXReadBoundingBox(&obj->screenRect[0], &obj->screenRect[1], &obj->screenRect[2], &obj->screenRect[3]);
  }
  
-@@ -3063,7 +3092,7 @@ void mapDisp(void) {
+@@ -2951,6 +3041,11 @@ void mapDisp(void) {
+                 continue;
+             if (!(obj->flags & MAPOBJ_FLAG_NO_BLEND2) && (entry->flags & MAPENT_FLAG_BLEND2) && entry->blend2.a == 0)
+                 continue;
++#if defined(TARGET_PC) && defined(TTYD_GX_AURORA)
++            if (obj->cameraId == CAMERA_3D && !(obj->flags & MAPOBJ_FLAG_GROUP) && partOutOfView(CAMERA_3D, obj)) {
++                continue;
++            }
++#endif
+             PSMTXConcat(camera->view, obj->modelWorldMtx, mtx);
+             if ((obj->flags & MAPOBJ_FLAG_BBOX_CULL) && !mapClipOffFlag) {
+                 joint = obj->joints;
+@@ -3063,7 +3158,7 @@ void mapDisp(void) {
  #ifdef TARGET_PC
      portRemakeMapDisp(); /* Remake maps: the remake room, when it stands in for this one */
  #endif
@@ -1251,7 +1676,7 @@ index 8171e3b4..1cc66124 100644
      portWideMapDrawn(); /* widescreen: the bars per camera angle (port/src/aurora/widescreen_aurora.c) */
  #endif
  }
-@@ -4412,6 +4441,10 @@ static void mapSetPolygon(MapObject* obj, MapFileMesh* mesh) {
+@@ -4412,6 +4507,10 @@ static void mapSetPolygon(MapObject* obj, MapFileMesh* mesh) {
              GXSetVtxAttrFmt(GX_VTXFMT0, GX_VA_TEX0 + i, GX_TEX_ST, GX_S16, (u8)wp->entries[obj->groupIndex].vcdTable->texFrac[i]);
              GXSetArray(GX_VA_TEX0 + i, mesh->vcdTable->texCoords[i]->data, 4);
          }
@@ -1408,6 +1833,163 @@ index 14dd6e92..865244a9 100644
                  /* (port) the table is the disc's bytes, big-endian s16: read as native (port/gx_arrays.h's rule
                   * for arrays in code) the swirl's points scrambled and the bubble showed empty (Aurora's
                   * five-argument GXSetArray; the headless build keeps the SDK's three) */
+diff --git a/src/effect/eff_itemget.c b/src/effect/eff_itemget.c
+index fc86b37b..b3b0fb69 100644
+--- a/src/effect/eff_itemget.c
++++ b/src/effect/eff_itemget.c
+@@ -215,6 +215,42 @@ static void effItemGetMain(EffectEntry* effect) {
+     }
+ }
+ 
++#ifdef TARGET_PC
++/* The light's picture is a quarter (or a half) of it, shown whole by a mirrored texture. The PS Vita's chip reads one
++ * texel past the edge where the mirror turns, a thin cross through the middle of the screen: there each part is a quad
++ * of its own with the edge clamped. The same picture elsewhere. */
++static int mirrorClamped(GXTexObj* obj) {
++    if (GXGetTexObjWrapS(obj) != GX_MIRROR) {
++        return 0;
++    }
++    GXInitTexObjWrapMode(obj, GX_CLAMP, GX_CLAMP);
++    return 1;
++}
++
++static void mirrorQuads(f32 half, f32 top, f32 bottom, s32 rows) {
++    const f32 middle = rows == 2 ? (top + bottom) / 2.0f : bottom;
++    s32 row, col;
++    GXBegin(GX_QUADS, GX_VTXFMT0, (u16)(8 * rows));
++    for (row = 0; row < rows; row++) {
++        const f32 y0 = row == 0 ? top : middle, y1 = row == 0 ? middle : bottom;
++        const f32 v0 = row == 0 ? 0.0f : 1.0f, v1 = 1.0f - v0;
++        for (col = 0; col < 2; col++) {
++            const f32 x0 = col == 0 ? -half : 0.0f, x1 = col == 0 ? 0.0f : half;
++            const f32 u0 = col == 0 ? 0.0f : 1.0f, u1 = 1.0f - u0;
++            GXPosition3f32(x0, y0, 0.0f);
++            GXTexCoord2f32(u0, v0);
++            GXPosition3f32(x1, y0, 0.0f);
++            GXTexCoord2f32(u1, v0);
++            GXPosition3f32(x1, y1, 0.0f);
++            GXTexCoord2f32(u1, v1);
++            GXPosition3f32(x0, y1, 0.0f);
++            GXTexCoord2f32(u0, v1);
++        }
++    }
++    GXEnd();
++}
++#endif
++
+ /** Draws the sparkle sprites for the item get types in two passes (shadow, then main). */
+ static void effItemGetDisp(CameraId cameraId, EffectEntry* effect) {
+     ItemGetWork* work = effect->userdata;
+@@ -227,6 +263,9 @@ static void effItemGetDisp(CameraId cameraId, EffectEntry* effect) {
+     Mtx mac;
+     Mtx m7c;
+     GXTexObj texObj;
++#ifdef TARGET_PC
++    int mirrored;
++#endif
+     Vec eye = {0.0f, 0.0f, 1000.0f};
+     Vec up = {0.0f, 1.0f, 0.0f};
+     Vec target = {0.0f, 0.0f, 0.0f};
+@@ -282,6 +321,9 @@ static void effItemGetDisp(CameraId cameraId, EffectEntry* effect) {
+     effGetTexObj(0x2C, &texObj);
+     GXLoadTexObj(&texObj, GX_TEXMAP0);
+     effGetTexObj(0x2A, &texObj);
++#ifdef TARGET_PC
++    mirrored = mirrorClamped(&texObj);
++#endif
+     GXLoadTexObj(&texObj, GX_TEXMAP1);
+     GXSetNumChans(1);
+     GXSetChanCtrl(GX_COLOR0A0, GX_FALSE, GX_SRC_REG, GX_SRC_REG, GX_LIGHT_NULL, GX_DF_NONE, GX_AF_NONE);
+@@ -307,6 +349,12 @@ static void effItemGetDisp(CameraId cameraId, EffectEntry* effect) {
+         }
+         GXLoadPosMtxImm(m19c, GX_PNMTX0);
+         GXSetCurrentMtx(GX_PNMTX0);
++#ifdef TARGET_PC
++        if (mirrored) {
++            mirrorQuads(w / 2.0f, w / 2.0f, -w / 2.0f, 2);
++        } else
++#endif
++        {
+         GXBegin(GX_QUADS, GX_VTXFMT0, 4);
+         GXPosition3f32(-w / 2.0f, w / 2.0f, 0.0f);
+         GXTexCoord2f32(0.0f, 0.0f);
+@@ -316,10 +364,14 @@ static void effItemGetDisp(CameraId cameraId, EffectEntry* effect) {
+         GXTexCoord2f32(2.0f, 2.0f);
+         GXPosition3f32(-w / 2.0f, -w / 2.0f, 0.0f);
+         GXTexCoord2f32(0.0f, 2.0f);
++        }
+     }
+     GXSetTevColor(GX_TEVREG0, color_tbl[work->type]);
+     GXSetTevColor(GX_TEVREG1, white);
+     effGetTexObj(0x2B, &texObj);
++#ifdef TARGET_PC
++    mirrored = mirrorClamped(&texObj);
++#endif
+     GXLoadTexObj(&texObj, GX_TEXMAP1);
+     d = 10.666667f;
+     h = 42.666668f;
+@@ -354,6 +406,12 @@ static void effItemGetDisp(CameraId cameraId, EffectEntry* effect) {
+             GXSetCurrentMtx(GX_PNMTX0);
+             PSMTXConcat(mdc, m10c, m19c);
+             GXLoadTexMtxImm(m19c, GX_TEXMTX0, GX_MTX3x4);
++#ifdef TARGET_PC
++            if (mirrored) {
++                mirrorQuads(d / 2.0f, 0.0f, -h, 1);
++            } else
++#endif
++            {
+             GXBegin(GX_QUADS, GX_VTXFMT0, 4);
+             GXPosition3f32(-d / 2.0f, 0.0f, 0.0f);
+             GXTexCoord2f32(0.0f, 0.0f);
+@@ -363,6 +421,7 @@ static void effItemGetDisp(CameraId cameraId, EffectEntry* effect) {
+             GXTexCoord2f32(2.0f, 1.0f);
+             GXPosition3f32(-d / 2.0f, -h, 0.0f);
+             GXTexCoord2f32(0.0f, 1.0f);
++            }
+         }
+     }
+ }
+@@ -376,6 +435,9 @@ static void effItemUseDisp(CameraId cameraId, EffectEntry* effect) {
+     Mtx m68;
+     Mtx m38;
+     GXTexObj texObj;
++#ifdef TARGET_PC
++    int mirrored;
++#endif
+     f32 d, a, b, h, w;
+     s32 i;
+     s32 pass;
+@@ -407,6 +469,9 @@ static void effItemUseDisp(CameraId cameraId, EffectEntry* effect) {
+     GXSetVtxAttrFmt(GX_VTXFMT0, GX_VA_POS, GX_POS_XYZ, GX_F32, 0);
+     GXSetVtxAttrFmt(GX_VTXFMT0, GX_VA_TEX0, GX_TEX_ST, GX_F32, 0);
+     effGetTexObj(0x2B, &texObj);
++#ifdef TARGET_PC
++    mirrored = mirrorClamped(&texObj);
++#endif
+     GXLoadTexObj(&texObj, GX_TEXMAP0);
+     w = 21.333334f;
+     h = 42.666668f;
+@@ -429,6 +494,12 @@ static void effItemUseDisp(CameraId cameraId, EffectEntry* effect) {
+             }
+             GXLoadPosMtxImm(mc8, GX_PNMTX0);
+             GXSetCurrentMtx(GX_PNMTX0);
++#ifdef TARGET_PC
++            if (mirrored) {
++                mirrorQuads(w / 2.0f, 0.0f, -h, 1);
++            } else
++#endif
++            {
+             GXBegin(GX_QUADS, GX_VTXFMT0, 4);
+             GXPosition3f32(-w / 2.0f, 0.0f, 0.0f);
+             GXTexCoord2f32(0.0f, 0.0f);
+@@ -438,6 +509,7 @@ static void effItemUseDisp(CameraId cameraId, EffectEntry* effect) {
+             GXTexCoord2f32(2.0f, 1.0f);
+             GXPosition3f32(-w / 2.0f, -h, 0.0f);
+             GXTexCoord2f32(0.0f, 1.0f);
++            }
+         }
+     }
+ }
 diff --git a/src/effect/n64/eff_n64.c b/src/effect/n64/eff_n64.c
 index 7baa77a1..1e013f87 100644
 --- a/src/effect/n64/eff_n64.c

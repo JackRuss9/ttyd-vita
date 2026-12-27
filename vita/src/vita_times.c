@@ -1,59 +1,107 @@
-/* Where the game's own thread spends a frame, for the log: the linker (--wrap, vita-app.cmake) puts these around the
- * game's functions. Inclusive times: "drawing" has the characters' in it, "logic" the scripts', effects' and so on. */
+/* Where the game's own thread and the renderer's spend their time, for the log. The linker (--wrap, vita-app.cmake)
+ * puts a mark around the game's functions below, the renderer marks its own work (lib/gx/vita_zones.hpp), and a thread
+ * looks about a thousand times a second at where each one is: the innermost mark counts, waits too. */
 #include <psp2/kernel/processmgr.h>
+#include <psp2/kernel/threadmgr.h>
 #include <stdio.h>
+#include <string.h>
 #include "driver/animdrv.h"
 #include "driver/hitdrv.h"
 
-enum { LOGIC, DRAWING, SCRIPTS, NPCS, EFFECTS, ANIMATIONS, CHARACTERS, WALLS, WAITS, KINDS };
-static const char* const kNames[KINDS] = {"logic", "drawing", "scripts", "npcs", "effects", "animations", "characters", "walls", "waits"};
-static volatile unsigned sUs[KINDS], sCalls[KINDS];
+#define PLAIN(X)                                                                                                          \
+    X(marioStMain) X(marioStDisp) X(animMain) X(battleMain) X(camMain) X(mapMain) X(hitMain) X(evtmgrMain) X(mapDisp)      \
+    X(marioMain) X(mobjMain) X(npcMain) X(fadeMain) X(lightMain) X(itemMain) X(caseMain) X(iconMain) X(extMain) X(winMain) \
+    X(statusWinMain) X(effMain) X(shadowMain) X(windowMain) X(portGxFrameEnd) X(portGxFrameBegin) X(portGxDrain)
+#define OTHER(X) X(animPoseDrawMtx) X(hitCheckVecFilter) X(GXCallDisplayList) X(GXLoadTexObj) X(portGxMesh)
+#define ID(name) Z_##name,
+#define NAME(name) #name,
+enum { Z_REST, PLAIN(ID) OTHER(ID) ZONES };
+static const char* const kNames[ZONES] = {"rest", PLAIN(NAME) OTHER(NAME)};
+static const char* const kWorker[] = {"idle",     "dispatch", "bp",        "cp",        "xf",        "native_xf", "texobj",
+                                      "aurora",   "replay",   "patch",     "prepared",  "arrays",    "pipe_memo", "pipe_fill",
+                                      "pipe_find", "pipe_miss", "textures", "bind",     "uniforms",  "record",    "gx_draw",
+                                      "quads",    "quad_verts", "immediate", "task",    "split",     "cull",      "lock"};
+enum { WORKER = sizeof kWorker / sizeof *kWorker };
 
-static inline unsigned now(void) { return (unsigned)sceKernelGetProcessTimeWide(); }
-static inline void add(int kind, unsigned from) {
-    sUs[kind] += now() - from;
-    sCalls[kind]++;
-}
+extern volatile unsigned aurora_vita_zone;
+static volatile unsigned sZone;
+static unsigned sGame[ZONES], sWork[WORKER], sTaken, sSince;
 
-#define TIMED(name, kind)      \
+#define MARK(name, call)              \
+    const unsigned before = sZone;    \
+    sZone = Z_##name;                 \
+    call;                             \
+    sZone = before
+#define WRAP(name)             \
     void __real_##name(void);  \
     void __wrap_##name(void) { \
-        const unsigned t = now(); \
-        __real_##name();       \
-        add(kind, t);          \
+        MARK(name, __real_##name()); \
     }
-TIMED(marioStMain, LOGIC)
-TIMED(marioStDisp, DRAWING)
-TIMED(evtmgrMain, SCRIPTS)
-TIMED(npcMain, NPCS)
-TIMED(effMain, EFFECTS)
-TIMED(animMain, ANIMATIONS)
-TIMED(portGxDrain, WAITS)
+PLAIN(WRAP)
 
 void __real_animPoseDrawMtx(s32 poseId, Mtx matrix, s32 xluMode, f32 rotY, f32 scale);
 void __wrap_animPoseDrawMtx(s32 poseId, Mtx matrix, s32 xluMode, f32 rotY, f32 scale) {
-    const unsigned t = now();
-    __real_animPoseDrawMtx(poseId, matrix, xluMode, rotY, scale);
-    add(CHARACTERS, t);
+    MARK(animPoseDrawMtx, __real_animPoseDrawMtx(poseId, matrix, xluMode, rotY, scale));
 }
-
 HitEntry* __real_hitCheckVecFilter(HitCheckQuery* query, HitFilterCallback callback);
 HitEntry* __wrap_hitCheckVecFilter(HitCheckQuery* query, HitFilterCallback callback) {
-    const unsigned t = now();
-    HitEntry* const hit = __real_hitCheckVecFilter(query, callback);
-    add(WALLS, t);
+    HitEntry* hit;
+    MARK(hitCheckVecFilter, hit = __real_hitCheckVecFilter(query, callback));
     return hit;
 }
+void __real_GXCallDisplayList(const void* list, u32 size);
+void __wrap_GXCallDisplayList(const void* list, u32 size) { MARK(GXCallDisplayList, __real_GXCallDisplayList(list, size)); }
+void __real_GXLoadTexObj(const void* obj, int id);
+void __wrap_GXLoadTexObj(const void* obj, int id) { MARK(GXLoadTexObj, __real_GXLoadTexObj(obj, id)); }
+void __real_portGxMesh(const void* mesh);
+void __wrap_portGxMesh(const void* mesh) { MARK(portGxMesh, __real_portGxMesh(mesh)); }
 
-void portVitaTimes(unsigned frames) {
-    int i;
-    if (frames == 0) {
-        frames = 1;
+static int sampler(SceSize size, void* arg) {
+    (void)size;
+    (void)arg;
+    for (;;) {
+        const unsigned game = sZone, work = aurora_vita_zone;
+        sGame[game < ZONES ? game : 0]++;
+        sWork[work < WORKER ? work : 0]++;
+        sTaken++;
+        sceKernelDelayThread(930); /* (no divisor of a frame) */
     }
-    printf("[vita] us a frame:");
-    for (i = 0; i < KINDS; i++) {
-        const unsigned us = sUs[i], calls = sCalls[i];
-        sUs[i] = sCalls[i] = 0;
-        printf(" %s %u (%u)%s", kNames[i], us / frames, calls / frames, i + 1 < KINDS ? "," : "\n");
+    return 0;
+}
+
+static void print(const char* title, const unsigned* counts, const char* const* names, int n, float each) {
+    unsigned left[64];
+    int i, k;
+    memcpy(left, counts, n * sizeof *left);
+    printf("[vita] %s, us a frame:", title);
+    for (k = 0; k < 14; k++) {
+        int best = 0;
+        for (i = 1; i < n; i++) {
+            best = left[i] > left[best] ? i : best;
+        }
+        if (left[best] == 0) {
+            break;
+        }
+        printf(" %s %u", names[best], (unsigned)(left[best] * each));
+        left[best] = 0;
     }
+    printf("\n");
+}
+
+void portVitaTimes(unsigned frames) { /* every 5 s, by the log's thread */
+    const unsigned now = sceKernelGetProcessTimeLow();
+    if (sSince == 0) {
+        const SceUID t = sceKernelCreateThread("ttyd_samples", sampler, 156, 0x1000, 0, SCE_KERNEL_CPU_MASK_USER_2, NULL);
+        if (t >= 0) {
+            sceKernelStartThread(t, 0, NULL);
+        }
+    } else if (sTaken != 0 && frames != 0) {
+        const float each = (float)(now - sSince) / sTaken / frames;
+        print("game", sGame, kNames, ZONES, each);
+        print("renderer", sWork, kWorker, WORKER, each);
+    }
+    memset(sGame, 0, sizeof sGame);
+    memset(sWork, 0, sizeof sWork);
+    sTaken = 0;
+    sSince = now;
 }
