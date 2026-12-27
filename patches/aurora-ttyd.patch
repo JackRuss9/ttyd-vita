@@ -37,10 +37,26 @@ index 003e7b3..6cd1eda 100644
  #ifdef TWW_GXM_RUNTIME_SHADERS
    scanArrays = aurora_vita_fast_lists != 0;
 diff --git a/aurora-main/lib/dolphin/gx/GXFrameBuffer.cpp b/aurora-main/lib/dolphin/gx/GXFrameBuffer.cpp
-index 19405a4..ede9ff6 100644
+index 19405a4..13f6652 100644
 --- a/aurora-main/lib/dolphin/gx/GXFrameBuffer.cpp
 +++ b/aurora-main/lib/dolphin/gx/GXFrameBuffer.cpp
-@@ -654,7 +654,10 @@ void GXCopyTex(void* dest, GXBool clear) {
+@@ -1,3 +1,4 @@
++#include <cstring>
+ #include <chrono>
+ #ifdef TWW_GXM_RUNTIME_SHADERS
+ #include <atomic>
+@@ -636,6 +637,10 @@ extern "C" void aurora_vita_log_copies(void (*sink)(const char*)) {
+ }
+ 
+ void GXCopyTex(void* dest, GXBool clear) {
++  // ttyd-vita: the picture stays on the GPU; its place in memory is marked, so that a copy whose memory the game gave
++  // to something else can be told from one it still means to draw (gx.cpp forget_static_textures).
++  if (dest)
++    std::memcpy(dest, aurora::gx::kCopyMark, sizeof(aurora::gx::kCopyMark));
+   if (queue_copies()) {
+     aurora::gx::fifo::enqueue_task([dest, clear, snap = sCopyShadow] {
+       apply_copy_shadow(snap);
+@@ -654,7 +659,10 @@ void GXCopyTex(void* dest, GXBool clear) {
    copy_tex_impl(dest, clear);
  }
  
@@ -69,6 +85,21 @@ index 45c84c4..6f7b4ea 100644
                           u8(size >> 24), u8(size >> 16), u8(size >> 8), u8(size), u8(le ? 1 : 0),
                           0x08, u8(CP_REG_ARRAYSTRIDE_ID | cpIdx), 0, 0, 0, stride};
    GX_WRITE_DATA(packet, sizeof packet);
+diff --git a/aurora-main/lib/dolphin/gx/GXTexture.cpp b/aurora-main/lib/dolphin/gx/GXTexture.cpp
+index 9753983..0026bf5 100644
+--- a/aurora-main/lib/dolphin/gx/GXTexture.cpp
++++ b/aurora-main/lib/dolphin/gx/GXTexture.cpp
+@@ -243,6 +243,10 @@ void GXInitTexObjLOD(GXTexObj* obj_, GXTexFilter minFilt, GXTexFilter magFilt, f
+ 
+ void GXInitTexObjData(GXTexObj* obj_, const void* data) {
+   auto* obj = reinterpret_cast<GXTexObj_*>(obj_);
++  // ttyd-vita: the game sets the data again before each use; the same data is the same texture (what is written there
++  // is noticed at GXInvalidateTexAll, as on the console).
++  if (obj->data == data)
++    return;
+   obj->data = data;
+   ++obj->texDataVersion;
+ }
 diff --git a/aurora-main/lib/dolphin/gx/GXTransform.cpp b/aurora-main/lib/dolphin/gx/GXTransform.cpp
 index 7633ec8..fcf7d44 100644
 --- a/aurora-main/lib/dolphin/gx/GXTransform.cpp
@@ -203,6 +234,69 @@ index c39194b..b20d4cc 100644
    DebugFrameData debug;
    std::vector<RenderPass> passes;
  
+diff --git a/aurora-main/lib/gfx/texture.cpp b/aurora-main/lib/gfx/texture.cpp
+index 2a1887c..056192e 100644
+--- a/aurora-main/lib/gfx/texture.cpp
++++ b/aurora-main/lib/gfx/texture.cpp
+@@ -1,3 +1,5 @@
++#include <cstdlib>
++#include <vector>
+ #include "native_texture_decode.hpp"
+ #include <bit>
+ #include "common.hpp"
+@@ -190,6 +192,28 @@ extern "C" void aurora_vita_set_cmpr_bc1(int enabled) { aurora::gfx::g_cmprBc1 =
+ namespace aurora::gfx {
+ #endif
+ 
++#ifndef AURORA_GXM
++// ttyd-vita, tests: TTYD_TEX_LOG=<kb>: each new texture of at least that size, and what is alive (as RGBA8)
++static TextureHandle tex_log(TextureHandle handle, const char* label) {
++  static const char* const e = std::getenv("TTYD_TEX_LOG");
++  static std::vector<std::pair<std::weak_ptr<TextureRef>, uint32_t>> all;
++  if (!e || !handle)
++    return handle;
++  const uint32_t kb = handle->size.width * handle->size.height / 256;
++  all.emplace_back(handle, kb);
++  if (kb >= uint32_t(atoi(e))) {
++    std::erase_if(all, [](const auto& a) { return a.first.expired(); });
++    uint32_t total = 0;
++    for (const auto& a : all)
++      total += a.second;
++    printf("[tex] %s %ux%u gx %u: %u KB; alive %u KB in %u\n", label ? label : "?", handle->size.width, handle->size.height, handle->gxFormat, kb, total, unsigned(all.size()));
++  }
++  return handle;
++}
++#else
++#define tex_log(handle, label) handle
++#endif
++
+ TextureHandle new_static_texture_2d(uint32_t width, uint32_t height, uint32_t mips, u32 format, ArrayRef<uint8_t> data, bool tlut, const char* label) noexcept {
+ #ifdef AURORA_GXM
+   if (g_cmprBc1 && format == GX_TF_CMPR && !tlut && width >= 4 && height >= 4 &&
+@@ -290,20 +314,20 @@ TextureHandle new_static_texture_2d(uint32_t width, uint32_t height, uint32_t mi
+ TextureHandle new_dynamic_texture_2d(uint32_t width, uint32_t height, uint32_t mips, u32 gxFormat, const char* label) noexcept {
+   mips = clamp_mip_count(width, height, mips, label);
+   const auto format = to_gl_format(gxFormat);
+-  return std::make_shared<TextureRef>(gl::create_texture(width, height, mips, format, label), Extent{width, height, 1}, format, mips, gxFormat);
++  return tex_log(std::make_shared<TextureRef>(gl::create_texture(width, height, mips, format, label), Extent{width, height, 1}, format, mips, gxFormat), label);
+ }
+ 
+ TextureHandle new_render_texture(uint32_t width, uint32_t height, u32 gxFormat, const char* label) noexcept {
+   auto handle = std::make_shared<TextureRef>(gl::create_texture(width, height, 1, gl::Format::RGBA8, label), Extent{width, height, 1}, gl::Format::RGBA8, 1, gxFormat);
+   handle->isRenderTarget = true;
+-  return handle;
++  return tex_log(handle, label);
+ }
+ 
+ TextureHandle new_conv_texture(uint32_t width, uint32_t height, u32 gxFormat, const char* label) noexcept {
+   const auto format = to_gl_format(gxFormat);
+   auto handle = std::make_shared<TextureRef>(gl::create_texture(width, height, 1, format, label), Extent{width, height, 1}, format, 1, gxFormat);
+   handle->isRenderTarget = true;
+-  return handle;
++  return tex_log(handle, label);
+ }
+ 
+ void write_texture(TextureRef& ref, ArrayRef<uint8_t> data) noexcept {
 diff --git a/aurora-main/lib/gl/device.cpp b/aurora-main/lib/gl/device.cpp
 index a7b1a11..0ba35db 100644
 --- a/aurora-main/lib/gl/device.cpp
@@ -231,6 +325,19 @@ index a7b1a11..0ba35db 100644
      return g_presentSourceOverride;
    }
  #else
+diff --git a/aurora-main/lib/gl/gl.cpp b/aurora-main/lib/gl/gl.cpp
+index 6d26802..963b629 100644
+--- a/aurora-main/lib/gl/gl.cpp
++++ b/aurora-main/lib/gl/gl.cpp
+@@ -667,6 +667,8 @@ Texture::~Texture() {
+ }
+ 
+ TexturePtr create_texture(uint32_t width, uint32_t height, uint32_t mips, Format format, std::string_view label) noexcept {
++  if (static const bool on = std::getenv("TTYD_TEX_LOG") != nullptr; on)
++    printf("[gltex] %.*s %ux%u mips %u format %u\n", int(label.size()), label.data(), width, height, mips, unsigned(format));
+   return std::make_shared<Texture>(std::max(width, 1u), std::max(height, 1u), std::max(mips, 1u), format, label);
+ }
+ 
 diff --git a/aurora-main/lib/gx/command_processor.cpp b/aurora-main/lib/gx/command_processor.cpp
 index c4cbc68..3903f31 100644
 --- a/aurora-main/lib/gx/command_processor.cpp
@@ -276,7 +383,7 @@ index 105fa1f..d630c57 100644
  #ifdef __vita__
  // Where the game thread waits for the worker: the call stacks of waits over
 diff --git a/aurora-main/lib/gx/gx.cpp b/aurora-main/lib/gx/gx.cpp
-index 57dabc5..fe6bedf 100644
+index 57dabc5..b501aeb 100644
 --- a/aurora-main/lib/gx/gx.cpp
 +++ b/aurora-main/lib/gx/gx.cpp
 @@ -385,6 +385,18 @@ static u64 digest_source_bytes(const void* data, size_t size) noexcept {
@@ -298,12 +405,21 @@ index 57dabc5..fe6bedf 100644
    return static_cast<u64>(xxh3_hash_s(data, size));
  }
  
-@@ -1342,6 +1354,39 @@ void clear_copy_texture_cache() noexcept {
+@@ -504,7 +516,7 @@ StaticTextureKey make_static_texture_key(const GXTexObj_& obj) {
+       .height = obj.height(),
+       .mips = obj.mip_count(),
+       .format = obj.format(),
+-      .texDataVersion = obj.texDataVersion,
++      .texDataVersion = 0, // ttyd-vita: which object, and how often it was set, says nothing of the data (its digest does)
+   };
+ }
+ 
+@@ -1342,6 +1354,38 @@ void clear_copy_texture_cache() noexcept {
    }
  }
  
 +// ttyd-vita: a map was loaded or let go: the textures of the ones before are not kept (they stayed until 512 of them,
-+// 48 MB, and the game stopped). What is still drawn is uploaded again. Copies used in the last frames stay.
++// 48 MB, and the game stopped). What is still drawn is uploaded again. EFB copies stay while the game has their memory.
 +void forget_static_textures() noexcept {
 +  bump_texture_state();
 +  s_textureObjectCaches.clear();
@@ -323,12 +439,11 @@ index 57dabc5..fe6bedf 100644
 +  s_lastNoCopyResolveRevision.fill(0);
 +  s_lastStaticSourceResolveKeyValid.fill(false);
 +  s_lastStaticSourceNoCopyRevision.fill(0);
-+  const u32 frame = gfx::current_frame();
-+  const auto old = [frame](const auto& ref) {
-+    return frame - ref.lastProducedFrame > 1800 && frame - ref.lastSampledFrame > 1800;
-+  };
-+  g_gxState.copyTextures.erase_if([&](const auto& item) { return old(item.second); });
-+  g_gxState.copyTextureCache.erase_if([&](const auto& item) { return old(item.second); });
++  // A copy is kept while its memory still holds the mark GXCopyTex left there: the crowd of gor_00 is drawn after a
++  // battle from pictures made before it.
++  const auto gone = [](const void* dest) { return std::memcmp(dest, kCopyMark, sizeof(kCopyMark)) != 0; };
++  g_gxState.copyTextures.erase_if([&](const auto& item) { return gone(item.first); });
++  g_gxState.copyTextureCache.erase_if([&](const auto& item) { return gone(item.first.dest); });
 +  prune_copy_texture_pool(nullptr);
 +  mark_copy_texture_cache_changed();
 +  g_gxState.stateDirty = true;
@@ -338,7 +453,7 @@ index 57dabc5..fe6bedf 100644
  void clear_display_copy_cache() noexcept {
    g_gxState.displayCopyTexture.reset();
    g_gxState.displayCopyWidth = 0;
-@@ -1406,6 +1451,17 @@ void evict_copy_texture(const void* dest) noexcept {
+@@ -1406,6 +1450,17 @@ void evict_copy_texture(const void* dest) noexcept {
    }
  }
  
@@ -356,6 +471,18 @@ index 57dabc5..fe6bedf 100644
  static void mark_copy_texture_cache_changed() noexcept {
    bump_texture_state();
    ++s_copyTextureStateRevision;
+diff --git a/aurora-main/lib/gx/gx.hpp b/aurora-main/lib/gx/gx.hpp
+index 0f9e63d..ddd93a5 100644
+--- a/aurora-main/lib/gx/gx.hpp
++++ b/aurora-main/lib/gx/gx.hpp
+@@ -524,6 +524,7 @@ void clear_copy_texture_cache() noexcept;
+ void clear_display_copy_cache() noexcept;
+ void set_display_copy_present_source() noexcept;
+ void evict_copy_texture(const void* dest) noexcept;
++inline constexpr unsigned char kCopyMark[16] = {0xE5, 'E', 'F', 'B', 0x9A, 'c', 'o', 'p', 'y', 0xC3, 0x5D, 't', 't', 'y', 'd', 0xB7};
+ 
+ // Drops retired GX copy targets so they cannot outlive the destination they were recycled for.
+ void prune_copy_texture_pool(const void* dest) noexcept;
 diff --git a/aurora-main/lib/gx/shader.cpp b/aurora-main/lib/gx/shader.cpp
 index 7243aa4..b8ee63c 100644
 --- a/aurora-main/lib/gx/shader.cpp
@@ -428,8 +555,136 @@ index 71fa8b5..80dc241 100644
      if (file < 0)
        break;
      std::snprintf(line, sizeof line, "===== %016llx %s instr=%u secondary=%u discard=%d kpix/f=%.1f draws/f=%.1f =====\n",
+diff --git a/aurora-main/lib/gxm/memory.cpp b/aurora-main/lib/gxm/memory.cpp
+index 39cc117..4541e8c 100644
+--- a/aurora-main/lib/gxm/memory.cpp
++++ b/aurora-main/lib/gxm/memory.cpp
+@@ -5,6 +5,8 @@
+ #include <psp2/kernel/processmgr.h>
+ #include <psp2/kernel/sysmem.h>
+ #include <algorithm>
++#include <memory>
++#include <vector>
+ #include <cstdint>
+ #include <cstdio>
+ #include <cstring>
+@@ -23,6 +25,18 @@ SceKernelMemBlockType memblock_type(MappedMemory::Kind kind) {
+ 
+   return kind == MappedMemory::Kind::Main ? SCE_KERNEL_MEMBLOCK_TYPE_USER_RW_UNCACHE : SCE_KERNEL_MEMBLOCK_TYPE_USER_CDRAM_RW;
+ }
++
++// ttyd-vita: a map is hundreds of meshes of a few KB, each a block of the system's and a mapping of the GPU's of its
++// own: slow to make, and thousands were alive. They share blocks of 1 MB.
++constexpr size_t PoolPiece = 256u << 10, PoolBlock = 1u << 20;
++std::mutex& poolMutex() {
++  static std::mutex mutex;
++  return mutex;
++}
++std::vector<std::unique_ptr<MappedArena>>& pools() {
++  static auto* list = new std::vector<std::unique_ptr<MappedArena>>;
++  return *list;
++}
+ } // namespace
+ 
+ MappedMemory::MappedMemory(size_t bytes, Kind kind, const char* name) : m_kind(kind) {
+@@ -55,6 +69,25 @@ int MappedMemory::allocate(size_t bytes, Kind kind, const char* name) noexcept {
+   if (bytes == 0 || bytes > SIZE_MAX - alignment + 1)
+     return SCE_KERNEL_ERROR_INVALID_ARGUMENT;
+ 
++  if (kind == Kind::Main && bytes <= PoolPiece) {
++    std::lock_guard lock(poolMutex());
++    for (auto& pool : pools())
++      if ((m_data = pool->allocate(bytes))) {
++        m_pool = pool.get();
++        break;
++      }
++    if (!m_data) {
++      auto block = std::make_unique<MappedArena>();
++      if (const int error = block->start(PoolBlock, Kind::Main, "small pieces"); error < 0)
++        return error;
++      m_data = block->allocate(bytes);
++      m_pool = block.get();
++      pools().push_back(std::move(block));
++    }
++    m_size = bytes;
++    return 0;
++  }
++
+   m_size = aligned(bytes, alignment);
+ 
+   // All producer buffers, command rings and patched USSE programs live in
+@@ -105,6 +138,7 @@ MappedMemory& MappedMemory::operator=(MappedMemory&& other) noexcept {
+ 
+   release();
+   m_block = std::exchange(other.m_block, -1);
++  m_pool = std::exchange(other.m_pool, nullptr);
+   m_data = std::exchange(other.m_data, nullptr);
+   m_size = std::exchange(other.m_size, 0);
+   m_kind = other.m_kind;
+@@ -113,6 +147,17 @@ MappedMemory& MappedMemory::operator=(MappedMemory&& other) noexcept {
+ }
+ 
+ void MappedMemory::release() noexcept {
++  if (m_pool) {
++    std::lock_guard lock(poolMutex());
++    m_pool->free(m_data, m_size);
++    if (m_pool->used() == 0 && pools().size() > 1)
++      std::erase_if(pools(), [this](const auto& pool) { return pool.get() == m_pool; });
++    m_pool = nullptr;
++    m_data = nullptr;
++    m_size = 0;
++    return;
++  }
++
+   if (m_block < 0)
+     return;
+ 
+@@ -135,6 +180,14 @@ MappedArena::MappedArena(size_t bytes, MappedMemory::Kind kind, const char* name
+   m_free.emplace(0, m_memory.size());
+ }
+ 
++int MappedArena::start(size_t bytes, MappedMemory::Kind kind, const char* name) noexcept {
++  int error = 0;
++  m_memory = MappedMemory::try_allocate(bytes, kind, name, &error);
++  if (m_memory.data())
++    m_free.emplace(0, m_memory.size());
++  return error;
++}
++
+ void* MappedArena::allocate(size_t bytes) {
+   if (bytes == 0)
+     return nullptr;
+diff --git a/aurora-main/lib/gxm/memory.hpp b/aurora-main/lib/gxm/memory.hpp
+index ba10fd6..c1de91e 100644
+--- a/aurora-main/lib/gxm/memory.hpp
++++ b/aurora-main/lib/gxm/memory.hpp
+@@ -9,6 +9,7 @@ namespace aurora::gxm {
+ 
+ // CPU writers and GXM read the same allocation. A draw batch must keep this
+ // memory alive until its last scene has completed; recycling is a renderer action.
++class MappedArena;
+ class MappedMemory {
+ public:
+   // Main: uncached main memory (4 KiB pages), for GPU data CDRAM cannot hold.
+@@ -32,6 +33,7 @@ private:
+   int allocate(size_t bytes, Kind kind, const char* name) noexcept;
+   void release() noexcept;
+   SceUID m_block = -1;
++  MappedArena* m_pool = nullptr; // ttyd-vita: a piece of a shared block (small main-memory pieces: a map has hundreds)
+   void* m_data = nullptr;
+   size_t m_size = 0;
+   unsigned m_usseOffset = 0;
+@@ -44,6 +46,8 @@ private:
+ class MappedArena {
+ public:
+   explicit MappedArena(size_t bytes, MappedMemory::Kind kind = MappedMemory::Kind::Cdram, const char* name = nullptr);
++  MappedArena() = default; // empty until start(), which gives 0 or the failure
++  int start(size_t bytes, MappedMemory::Kind kind, const char* name) noexcept;
+   void* allocate(size_t bytes);
+   bool can_allocate(size_t bytes) const noexcept;
+   void free(void* pointer, size_t bytes) noexcept;
 diff --git a/aurora-main/lib/gxm/renderer.cpp b/aurora-main/lib/gxm/renderer.cpp
-index 4650080..d6e6eb4 100644
+index 4650080..53a1008 100644
 --- a/aurora-main/lib/gxm/renderer.cpp
 +++ b/aurora-main/lib/gxm/renderer.cpp
 @@ -301,7 +301,8 @@ public:
@@ -438,7 +693,7 @@ index 4650080..d6e6eb4 100644
    // move there instead of stopping when the CDRAM arena is full (Ganondorf's battle).
 -  : pool(device, 0, 16u << 20), draws(device), clip(device), clearProgram(device, 1, 1), presentProgram(device, 1, 2), utility(4096, MappedMemory::Kind::Draw, "Aurora utility draws") {
 +  // ttyd-vita: 24 MB of it and 32 of main memory (this game keeps many whole-screen captures).
-+  : pool(device, 32u << 20, 24u << 20), draws(device), clip(device), clearProgram(device, 1, 1), presentProgram(device, 1, 2), utility(4096, MappedMemory::Kind::Draw, "Aurora utility draws") {
++  : pool(device, 12u << 20, 24u << 20), draws(device), clip(device), clearProgram(device, 1, 1), presentProgram(device, 1, 2), utility(4096, MappedMemory::Kind::Draw, "Aurora utility draws") {
      const float ids[4]{0, 1, 2, 3};
      const uint16_t indices[6]{0, 1, 2, 2, 1, 3};
      std::memcpy(utility.data(), ids, sizeof(ids));
@@ -485,6 +740,39 @@ index a7396f8..291fb32 100644
  struct UtilityShader {
    uint64_t key;
    RuntimeShaderStage stage;
+diff --git a/aurora-main/lib/gxm/texture.cpp b/aurora-main/lib/gxm/texture.cpp
+index f14e788..5c71b0e 100644
+--- a/aurora-main/lib/gxm/texture.cpp
++++ b/aurora-main/lib/gxm/texture.cpp
+@@ -127,6 +127,8 @@ void* TexturePool::allocate_spill(size_t bytes, MappedArena*& arena) {
+ 
+     if (available)
+       m_phycont = std::make_unique<MappedArena>(std::min(available, m_phycontBudget), MappedMemory::Kind::Phycont);
++    else
++      m_phycontBudget = 0;
+   }
+ 
+   if (m_phycont) {
+@@ -136,8 +138,17 @@ void* TexturePool::allocate_spill(size_t bytes, MappedArena*& arena) {
+     }
+   }
+ 
+-  if (!m_main && m_mainBudget && bytes <= m_mainBudget)
+-    m_main = std::make_unique<MappedArena>(m_mainBudget, MappedMemory::Kind::Draw);
++  // ttyd-vita: as much of the budget as there is, and none rather than stopping (the shader compiler may hold 48 MB).
++  // Draw memory is CDRAM's: main memory is asked for by its own name.
++  if (!m_main && m_mainBudget && bytes <= m_mainBudget) {
++    for (size_t size = m_mainBudget; size >= std::max(bytes, size_t(4u << 20)) && !m_main; size /= 2) {
++      auto arena = std::make_unique<MappedArena>();
++      if (arena->start(size, MappedMemory::Kind::Main, "Aurora spill arena") >= 0)
++        m_main = std::move(arena);
++    }
++    if (!m_main)
++      m_mainBudget = 0;
++  }
+ 
+   if (m_main) {
+     if (void* data = m_main->allocate(bytes)) {
 diff --git a/aurora-main/lib/gxm/vita_gpucap.cpp b/aurora-main/lib/gxm/vita_gpucap.cpp
 index 27f9e9d..2c40aae 100644
 --- a/aurora-main/lib/gxm/vita_gpucap.cpp

@@ -52,8 +52,21 @@
   el juego reutiliza los datos en cuanto acaba el fotograma.
 - Sonido: `vita/src/vita_audio.c`, puerto BGM a 32 kHz.
 - 16:9: `widescreen_aurora.c` de Paper Cut, con `GXSetProjectionScaleX` añadido al renderizador.
-- `env.txt`: TTYD_SHOW_FPS, TTYD_SKIP_INTRO, TTYD_WIDESCREEN; para pruebas TTYD_NO_THREADS=1, TTYD_NO_MESHES=1, TTYD_NO_SOUND=1.
+
+## Prueba 5 en consola
+- 45-50 fps en casa de Mario, 22-26 en el puerto de Rogueport (6-12 antes), 37-41 en el combate. Sin sonido. Se cerró tras el combate.
+- Sin sonido: Paper Cut sin ventana usa una "mezcla nula" (`salPcSetNullMix`) si no escribe un WAV.
+- Cierre: los 400 X-Nauts se dibujan con copias del EFB hechas antes del combate. `forget_static_textures` tiraba las copias de más de
+  1.800 fotogramas, y `GXInitTexObjData` contaba cada llamada como textura nueva: cientos por fotograma (557.879 en la escena, en el PC).
+
+## Cambios de la prueba 6
+- `GXCopyTex` deja una marca en la memoria de destino: la copia se conserva mientras la marca siga ahí. La clave de una textura es su
+  memoria y su contenido, no el objeto (653 texturas en la misma escena).
+- `trimTextures`: con más de 38 MB de texturas se sueltan las que no se usan. La reserva en memoria principal es hasta 12 MB y no es fatal.
+- Trozos pequeños de memoria de la gráfica en bloques comunes de 1 MB (`MappedMemory`).
+- Menús (`vita_menu.c`); solo se escriben la partida, `settings.txt`, `cheats.txt`, los registros y los shaders (`file_pc.c`).
+- `vita_times.c`: reparto del tiempo del hilo del juego en el registro. "loudest" en el registro: 0 es silencio.
 
 ## Siguiente
-1. Medir la prueba 5; si hace falta, el salto de dibujado de Paper Cut (`TTYD_TEST_UNDRAWN`).
-2. Menú de ajustes y trucos, estados guardados.
+1. Con los tiempos de la prueba 6, bajar el coste del hilo del juego en Rogueport.
+2. Estados guardados, imágenes de LiveArea, programas USA y JPN.

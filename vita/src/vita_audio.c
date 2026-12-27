@@ -12,7 +12,13 @@ void salPcRender(short* out, unsigned frames);
 int salPcStarted(void);
 
 static int sState; /* 0 not asked, 1 running, -1 none */
-static volatile unsigned sMakeUs, sLate;
+static volatile unsigned sMakeUs, sLate, sPeak;
+
+unsigned portVitaAudioPeak(void) { /* the loudest sample since the last look (0: silence) */
+    const unsigned peak = sPeak;
+    sPeak = 0;
+    return peak;
+}
 
 void portVitaAudioTimes(unsigned* makeUs, unsigned* late) {
     *makeUs = sMakeUs;
@@ -32,6 +38,14 @@ static int audioThread(SceSize size, void* arg) {
             salPcRender(buf[which] + i * QUANTUM * 2, QUANTUM);
         }
         us = (unsigned)(sceKernelGetProcessTimeWide() - from);
+        {
+            unsigned peak = sPeak;
+            for (i = 0; i < GRAIN * 2; i += 7) {
+                const int v = buf[which][i] < 0 ? -buf[which][i] : buf[which][i];
+                peak = (unsigned)v > peak ? (unsigned)v : peak;
+            }
+            sPeak = peak;
+        }
         sMakeUs += us;
         if (us > 20000) {
             sLate++;

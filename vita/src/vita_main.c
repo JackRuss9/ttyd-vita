@@ -154,6 +154,10 @@ void portGxTimes(unsigned* endUs, unsigned* waitUs); /* vita/gx/gx_aurora.cpp */
 
 void portGxReport(char* out, size_t size, unsigned frames);
 void portVitaAudioTimes(unsigned* makeUs, unsigned* late); /* vita_audio.c */
+unsigned portVitaAudioPeak(void);
+void portVitaTimes(unsigned frames); /* vita_times.c */
+void portVitaMenuStart(void); /* vita_menu.c */
+int portVitaMenuPad(unsigned buttons);
 
 static int statusThread(SceSize size, void* arg) {
     static const char* const seqs[] = {"logo", "title", "game", "map change", "battle", "game over", "load"};
@@ -171,7 +175,7 @@ static int statusThread(SceSize size, void* arg) {
         last = now;
         if (!sPicture) {
             line(1, 0xff60d0ffu, " Paper Mario: The Thousand-Year Door for the PS Vita");
-            line(2, 0xffb0b0b0u, " Test 5: starting (the first picture can take a while). Log: " DATA "/ttyd.log");
+            line(2, 0xffb0b0b0u, " Test 6: starting (the first picture can take a while). Log: " DATA "/ttyd.log");
             line(4, 0xffffffffu, " State: %s", sStage);
             line(5, 0xffffffffu, " Game frames: %u (%u in the last second)", now, n);
             line(6, 0xffffffffu, " Processor time per game frame: %u.%02u ms, the longest %u.%02u ms", n ? busy / n / 1000 : 0,
@@ -189,7 +193,8 @@ static int statusThread(SceSize size, void* arg) {
             unsigned make = 0, late = 0;
             portGxReport(report, sizeof report, shown);
             portVitaAudioTimes(&make, &late);
-            printf("[vita] %s; sound %u us a second, late %u\n", report, make / 5, late);
+            printf("[vita] %s; sound %u us a second, late %u, loudest %u\n", report, make / 5, late, portVitaAudioPeak());
+            portVitaTimes(shown);
             shown = 0;
             printf("[vita] frame %u, %u a second, %u us of processor per frame, longest %u us (end of the drawing %u, wait for the GPU %u), sequence %d, heap %u KB\n", now, n,
                    n ? busy / n : 0, worst, n ? gxEnd / n : 0, n ? gxWait / n : 0, seq, (unsigned)mi.uordblks / 1024);
@@ -217,6 +222,9 @@ void portVitaReadPad(PADStatus* s) {
         printf("[vita] closed with the buttons\n");
         fflush(stdout);
         sceKernelExitProcess(0);
+    }
+    if (portVitaMenuPad(c.buttons)) {
+        return; /* (the menu has the pad) */
     }
     for (i = 0; i < sizeof map / sizeof map[0]; i++) {
         if (c.buttons & map[i].vita) {
@@ -292,23 +300,48 @@ static const char* region(const char* id) {
     return id[3] == 'E' ? "American" : id[3] == 'P' ? "European" : id[3] == 'J' ? "Japanese" : "unknown";
 }
 
-/* ux0:data/ttyd/env.txt: Paper Cut's own test switches, one NAME=value a line (docs/TESTING.md there) */
-static void readEnv(void) {
-    char text[256];
-    FILE* f = fopen(DATA "/env.txt", "r");
-    if (f == NULL) {
+/* What Paper Cut kept of its own beside the save (its achievements, albums, area maps, notes...: extras whose pages this
+ * port does not have) is no longer written (port/src/common/file_pc.c): what earlier tests left is taken away. */
+static void removeTree(const char* path) {
+    char inside[384];
+    struct dirent* e;
+    DIR* d = opendir(path);
+    if (d == NULL) {
         return;
     }
-    while (fgets(text, sizeof text, f) != NULL) {
-        char* eq = strchr(text, '=');
-        text[strcspn(text, "\r\n")] = '\0';
-        if (eq != NULL && text[0] != '#') {
-            *eq = '\0';
-            setenv(text, eq + 1, 1);
-            printf("[vita] env: %s=%s\n", text, eq + 1);
+    while ((e = readdir(d)) != NULL) {
+        snprintf(inside, sizeof inside, "%s/%s", path, e->d_name);
+        if (remove(inside) != 0) {
+            removeTree(inside);
         }
     }
-    fclose(f);
+    closedir(d);
+    rmdir(path);
+}
+
+static void removeOldExtras(void) {
+    static const char* const names[] = {"Achievements", "AreaMaps", "friends_private", "Recap", "Recipes", "ShopLedger", "Stats", "Stickers",
+                                        "TattleCounts", "env.txt", "friends.txt", "guard_notes.txt"};
+    char path[128];
+    unsigned i;
+    int n;
+    for (i = 0; i < sizeof names / sizeof *names; i++) {
+        snprintf(path, sizeof path, DATA "/%s", names[i]);
+        if (remove(path) != 0) {
+            removeTree(path);
+        }
+    }
+    for (i = 0; i < 3; i++) {
+        static const char* const versions[] = {"us", "eu", "jp"};
+        for (n = 1; n <= 4; n++) {
+            snprintf(path, sizeof path, DATA "/gameplus_%s_file%d.txt", versions[i], n);
+            remove(path);
+        }
+        snprintf(path, sizeof path, DATA "/gameplus_%s_seen.txt", versions[i]);
+        remove(path);
+    }
+    remove(DATA "/music/tracks.txt"); /* (the folder only if nothing of the player's is in it) */
+    rmdir(DATA "/music");
 }
 
 static void stop(const char* what) {
@@ -334,13 +367,14 @@ int main(void) {
     mkdir("ux0:data", 0777);
     mkdir(DATA, 0777);
     logStart();
+    removeOldExtras();
     scePowerSetArmClockFrequency(444);
     scePowerSetBusClockFrequency(222);
     scePowerSetGpuClockFrequency(222);
     scePowerSetGpuXbarClockFrequency(166);
     sceCtrlSetSamplingMode(SCE_CTRL_MODE_ANALOG_WIDE);
     screenInit();
-    printf("[vita] Paper Mario TTYD for the PS Vita, test 5 (%s), main at %p\n", PORT_GAME_ID, (void*)main);
+    printf("[vita] Paper Mario TTYD for the PS Vita, test 6 (%s), main at %p\n", PORT_GAME_ID, (void*)main);
     t = sceKernelCreateThread("ttyd_status", statusThread, 0x10000100 + 10, 0x10000, 0, SCE_KERNEL_CPU_MASK_USER_2, NULL);
     if (t >= 0) {
         sceKernelStartThread(t, 0, NULL);
@@ -357,20 +391,7 @@ int main(void) {
     setenv("TTYD_USER_DIR", DATA, 1);
     setenv("TTYD_TRACE", "1", 0);
     setenv("TTYD_NO_CRASH_HANDLER", "1", 0); /* the console writes its own dump */
-    {
-        FILE* f = fopen(DATA "/env.txt", "r");
-        if (f == NULL && (f = fopen(DATA "/env.txt", "w")) != NULL) {
-            fputs("# Read at start. 1 on, 0 off.\n"
-                  "TTYD_SHOW_FPS=1\n"
-                  "TTYD_SKIP_INTRO=0\n"
-                  "TTYD_WIDESCREEN=1\n", f);
-        }
-        if (f != NULL) {
-            fclose(f);
-        }
-    }
-    setenv("TTYD_WIDESCREEN", "1", 1);
-    readEnv();
+    portVitaMenuStart();
     {
         SceIoStat st;
         if (sceIoGetstat("ur0:data/libshacccg.suprx", &st) < 0 && sceIoGetstat("ur0:data/external/libshacccg.suprx", &st) < 0) {

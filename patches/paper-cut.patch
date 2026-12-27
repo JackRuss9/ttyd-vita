@@ -149,10 +149,24 @@ index dd388ab3..5ac63078 100644
  typedef void (*VIRetraceCallback)(u32 retraceCount);
  
 diff --git a/libs/musyx/src/musyx/runtime/hw_pc.c b/libs/musyx/src/musyx/runtime/hw_pc.c
-index d44fdf6a..2c7186e1 100644
+index d44fdf6a..a701f6a5 100644
 --- a/libs/musyx/src/musyx/runtime/hw_pc.c
 +++ b/libs/musyx/src/musyx/runtime/hw_pc.c
-@@ -533,12 +533,24 @@ void salPcHeadlessWrite(const s16* frames, u32 count) {
+@@ -36,6 +36,13 @@ static CRITICAL_SECTION globalMutex;
+ static void mutexInit(void) { InitializeCriticalSection(&globalMutex); }
+ static void mutexLock(void) { EnterCriticalSection(&globalMutex); }
+ static void mutexUnlock(void) { LeaveCriticalSection(&globalMutex); }
++#elif defined(__vita__)
++/* the system's own: the thread that makes the sound is not one of pthread's */
++#include <psp2/kernel/threadmgr.h>
++static SceKernelLwMutexWork globalMutex __attribute__((aligned(8)));
++static void mutexInit(void) { sceKernelCreateLwMutex(&globalMutex, "musyx", 2 /* recursive */, 0, NULL); }
++static void mutexLock(void) { sceKernelLockLwMutex(&globalMutex, 1, NULL); }
++static void mutexUnlock(void) { sceKernelUnlockLwMutex(&globalMutex, 1); }
+ #else
+ #include <pthread.h>
+ static pthread_mutex_t globalMutex;
+@@ -533,12 +540,24 @@ void salPcHeadlessWrite(const s16* frames, u32 count) {
  
  /* Call once per video frame (VIWaitForRetrace): renders the 32 kHz frames due
   * for `seconds` of elapsed time. */
@@ -177,6 +191,18 @@ index d44fdf6a..2c7186e1 100644
    sPumpDue += seconds * OUTPUT_RATE;
    if (sPumpDue > OUTPUT_RATE / 4) {
      sPumpDue = OUTPUT_RATE / 4; /* don't try to catch up after a stall */
+@@ -839,7 +858,11 @@ bool salInitAi(SND_SOME_CALLBACK callback, u32 unk, u32* outFreq) {
+   }
+   /* Nothing heard or written: the null mix ($TTYD_FULL_MIX=1: every sample
+    * made anyway, to compare) */
++#ifdef __vita__
++  salPcSetNullMix(0); /* (heard: vita_audio.c) */
++#else
+   salPcSetNullMix(sWav == NULL && getenv("TTYD_FULL_MIX") == NULL);
++#endif
+ #endif
+   MUSY_DEBUG("MusyX AI interface initialized.\n");
+   /* Like the GameCube, sound works (silently) even without an output device. */
 diff --git a/port/include/aurora_overlay/dolphin/gx/GXCull.h b/port/include/aurora_overlay/dolphin/gx/GXCull.h
 new file mode 100644
 index 00000000..4b8047f7
@@ -441,6 +467,51 @@ index b5baccde..aa79d360 100644
      static const char kHead[] = "# Paper Cut: features found (Things to try, the ready notices). Delete to start again.\n";
      char p[512];
      char* text;
+diff --git a/port/src/common/file_pc.c b/port/src/common/file_pc.c
+index 3b200ffd..e0e6539d 100644
+--- a/port/src/common/file_pc.c
++++ b/port/src/common/file_pc.c
+@@ -1,5 +1,6 @@
+ /* The player's files by UTF-8 path (port/include/port/file_pc.h). */
+ #include "port/file_pc.h"
++#include <errno.h>
+ #include <stdlib.h>
+ #include <string.h>
+ #ifdef _WIN32
+@@ -24,7 +25,21 @@ static wchar_t* widen(const char* s) {
+ }
+ #endif
+ 
++#ifdef __vita__
++/* only the game's save is written: the other files are of extras whose pages this port does not have */
++static int kept(const char* path) {
++    const char* const last = strrchr(path, '/');
++    return strstr(path, "/Card ") != NULL || (last != NULL && (strcmp(last, "/EUR") == 0 || strcmp(last, "/USA") == 0 || strcmp(last, "/JAP") == 0));
++}
++#endif
++
+ FILE* portFopen(const char* path, const char* mode) {
++#ifdef __vita__
++    if (path != NULL && mode != NULL && mode[0] != 'r' && !kept(path)) {
++        errno = EACCES;
++        return NULL;
++    }
++#endif
+ #ifdef _WIN32
+     wchar_t* w;
+     wchar_t m[16];
+@@ -87,6 +102,11 @@ int portRenameQuick(const char* from, const char* to) {
+ }
+ 
+ int portMkdir(const char* path) {
++#ifdef __vita__
++    if (path != NULL && !kept(path)) {
++        return -1;
++    }
++#endif
+ #ifdef _WIN32
+     wchar_t* w = path != NULL ? widen(path) : NULL;
+     int ok;
 diff --git a/port/src/common/snapheap_pc.c b/port/src/common/snapheap_pc.c
 index 564a729f..affb453a 100644
 --- a/port/src/common/snapheap_pc.c

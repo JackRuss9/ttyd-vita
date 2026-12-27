@@ -64,6 +64,7 @@ static void fatal(const char* what) {
 
 extern "C" unsigned aurora_ttyd_counts[8]; // draws, vertices, copies, their pixels, waits (the renderer's and portGxDrain's)
 extern "C" void aurora_VILockAspectRatio(int width, int height);
+extern "C" void portGxForgetTextures(void);
 static bool sStarted, sInFrame;
 static unsigned sFrames;
 static volatile unsigned sEndUs, sWaitUs; // drawing at the frame's end, and waiting for the graphics chip
@@ -190,6 +191,24 @@ extern "C" void portGxFrameEnd(void) {
 #endif
 }
 
+#ifdef __vita__
+// Animations leave a texture for each of their pictures: well before the graphics chip's memory is full, what is no
+// longer drawn is let go (what still is, is read again: one slow frame, seldom).
+extern "C" int gVitaTrim; // vita_menu.c TEXTURE CLEANING
+static void trimTextures() {
+    static unsigned last;
+    unsigned used = 0, arena = 0, main = 0, phycont = 0, textures = 0, retired = 0;
+    if (!gVitaTrim || sFrames % 30 != 0 || sFrames - last < 300)
+        return;
+    aurora_vita_texture_residency(&used, &arena, &main, &phycont, &textures, &retired);
+    if (used - retired < 38u << 10 && main + phycont == 0)
+        return;
+    last = sFrames;
+    printf("[gx] textures let go: %u KB in %u\n", used, textures);
+    portGxForgetTextures();
+}
+#endif
+
 extern "C" void portGxFrameBegin(void) {
     if (!sStarted || sInFrame)
         return;
@@ -202,6 +221,7 @@ extern "C" void portGxFrameBegin(void) {
             sInFrame = true;
             portGxCopyNow();
 #ifdef __vita__
+            trimTextures();
             sWaitUs += unsigned(sceKernelGetSystemTimeWide() - from);
 #endif
             return;

@@ -15,7 +15,8 @@ A native port, in its first steps, of the GameCube game to the PS Vita. It build
 | Picture | the GXM renderer of [tww-vita](https://github.com/JackRuss9/tww-vita) |
 | Saves | the game's own memory card |
 | Sound | being tested |
-| Settings | `ux0:data/ttyd/env.txt`, made at the first start |
+| Settings | D-pad right + Square in the game (`ux0:data/ttyd/settings.txt`) |
+| Cheats | D-pad left + Circle in the game (`ux0:data/ttyd/cheats.txt`) |
 
 ## Building
 
