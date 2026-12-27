@@ -20,8 +20,10 @@ uint32_t current_frame() noexcept;
 }
 namespace aurora::gx {
 void alias_copy_texture(const void* src, const void* dest) noexcept;
+void forget_static_textures() noexcept;
 namespace fifo {
 void drain();
+unsigned long long worker_busy_us();
 void enqueue_task_fn(std::function<void()>* task);
 } // namespace fifo
 } // namespace aurora::gx
@@ -34,6 +36,18 @@ static void log_line(AuroraLogLevel level, const char* module, const char* messa
 #ifdef __vita__
 extern "C" {
 void portVitaPicture(void);
+void aurora_vita_set_gx_thread(int mode);
+void aurora_vita_set_render_thread(int on);
+void aurora_vita_set_async_offscreen(int on);
+void aurora_vita_set_publish_batch(int bytes);
+void aurora_vita_set_room_arrays(int on);
+void aurora_vita_set_prepared_shapes(int on);
+void aurora_vita_set_native_room(int mode);
+void aurora_vita_render_thread_stats(unsigned long long* waitUs, unsigned long long* busyUs, unsigned long long* waits);
+void aurora_vita_texture_residency(unsigned* used, unsigned* size, unsigned* main, unsigned* phycont, unsigned* textures, unsigned* retired);
+void aurora_vita_world_geometry_stats(uint32_t* stats);
+extern unsigned gMeshCounts[4];
+extern volatile int aurora_vita_show_fps;
 void aurora_vita_request_title_probe();
 int tww_vita_core3 = 0;                                     // (the renderer's hooks into tww-vita)
 unsigned tww_vita_helper_cpu_mask() { return 0x10000 | 0x40000; } // cores 0 and 2
@@ -48,9 +62,45 @@ static void fatal(const char* what) {
 }
 #endif
 
+extern "C" unsigned aurora_ttyd_counts[8]; // draws, vertices, copies, their pixels, waits (the renderer's and portGxDrain's)
+extern "C" void aurora_VILockAspectRatio(int width, int height);
 static bool sStarted, sInFrame;
 static unsigned sFrames;
 static volatile unsigned sEndUs, sWaitUs; // drawing at the frame's end, and waiting for the graphics chip
+#ifdef __vita__
+static unsigned long long portGxWorkerUs() { // since the last call
+    static unsigned long long last;
+    const unsigned long long now = aurora::gx::fifo::worker_busy_us(), d = now - last;
+    last = now;
+    return d;
+}
+// a line for the log: what a frame of the last seconds asked for and what each part took
+extern "C" void portGxReport(char* out, size_t size, unsigned frames) {
+    static unsigned long long lastBusy;
+    static unsigned lastCalls;
+    unsigned long long wait, busy, waits;
+    unsigned used, arena, main, phycont, textures, retired;
+    uint32_t w[7];
+    unsigned* c = aurora_ttyd_counts;
+    if (!sStarted || frames == 0) {
+        out[0] = 0;
+        return;
+    }
+    aurora_vita_render_thread_stats(&wait, &busy, &waits);
+    aurora_vita_texture_residency(&used, &arena, &main, &phycont, &textures, &retired);
+    aurora_vita_world_geometry_stats(w);
+    snprintf(out, size,
+             "a frame: draws %u, vertices %u, copies %u.%u (%u px), waits %u, lists %u, immediate %u, meshes %u; render thread %u us; "
+             "worker %u us; textures %u KB of %u, %u main, %u phycont, %u of them; mesh memory %u KB native, %u KB lists, %u KB arrays; "
+             "meshes made %u, refused %u",
+             c[0] / frames, c[1] / frames, c[2] / frames, c[2] * 10 / frames % 10, c[3] / frames, c[4] / frames, c[5] / frames,
+             c[6] / frames, (gMeshCounts[2] - lastCalls) / frames, unsigned((busy - lastBusy) / frames),
+             unsigned(portGxWorkerUs() / frames), used, arena, main, phycont, textures, w[6] / 1024, w[5] / 1024, w[4] / 1024, w[1], w[2]);
+    for (int i = 0; i < 8; ++i)
+        c[i] = 0;
+    lastBusy = busy, lastCalls = gMeshCounts[2];
+}
+#endif
 extern "C" void portGxTimes(unsigned* endUs, unsigned* waitUs) {
     *endUs = sEndUs, *waitUs = sWaitUs;
     sEndUs = sWaitUs = 0;
@@ -77,7 +127,20 @@ extern "C" int portGxStart(int argc, char** argv) {
     config.logCallback = log_line;
 #ifdef __vita__
     aurora::fatal_handler = fatal;
+    // As The Wind Waker: the game on core 0, its GX commands read on core 1 and given to the graphics chip on core 2.
+    const bool threads = getenv("TTYD_NO_THREADS") == nullptr;
+    const char* fps = getenv("TTYD_SHOW_FPS");
+    aurora_vita_show_fps = fps != nullptr && fps[0] == '1';
+    aurora_vita_set_gx_thread(threads ? 1 : 0); // (1: this game reuses what it drew with as soon as the frame is over)
+    aurora_vita_set_render_thread(threads);
+    aurora_vita_set_async_offscreen(1);
+    aurora_vita_set_publish_batch(16 * 1024);
+    aurora_vita_set_room_arrays(1); // the maps' meshes stay in the chip's memory (gx_mesh.c)
+    aurora_vita_set_prepared_shapes(1);
+    aurora_vita_set_native_room(3);
 #endif
+    if (const char* wide = getenv("TTYD_WIDESCREEN"); wide != nullptr && wide[0] == '1')
+        aurora_VILockAspectRatio(1778, 1000); // (made of that size from the start; then widescreen_aurora.c)
     const AuroraInfo info = aurora_initialize(argc, argv, &config);
     if (info.initializationStatus != AURORA_INITIALIZATION_SUCCESS) {
         printf("[gx] the picture did not start: %s\n", info.initializationError ? info.initializationError : "?");
@@ -102,6 +165,14 @@ extern "C" void portGxFrameEnd(void) {
         aurora_vita_request_title_probe(); // (the log says how much of the screen is not black, three times)
 #endif
 #ifndef __vita__
+    // $TTYD_GX_STATS: what a frame asks for, every 60
+    static const bool stats = getenv("TTYD_GX_STATS") != nullptr;
+    if (stats && sFrames % 60 == 0) {
+        unsigned* c = aurora_ttyd_counts;
+        printf("[stats] frame %u: draws %u, vertices %u, copies %.1f (%u px), waits %.1f, lists %u, immediate %u\n", sFrames, c[0] / 60, c[1] / 60,
+               c[2] / 60.0, c[3] / 60, c[4] / 60.0, c[5] / 60, c[6] / 60);
+        for (int i = 0; i < 8; ++i) c[i] = 0;
+    }
     // $TTYD_GX_SHOTS=N: every Nth frame as a picture (PC, to look at it)
     static const unsigned every = getenv("TTYD_GX_SHOTS") ? unsigned(atoi(getenv("TTYD_GX_SHOTS"))) : 0;
     if (every != 0 && sFrames % every == 0) {
@@ -155,9 +226,26 @@ extern "C" { int aurora_vita_native_ropes = 0; }
 namespace aurora::gl { bool g_vitaNoCompile = false, g_vitaUnreadyFailed = false; }
 #endif
 
+extern "C" AuroraWindowSize aurora_get_window_size(void) {
+    AuroraWindowSize s{};
+    s.width = s.fb_width = s.native_fb_width = 960;
+    s.height = s.fb_height = s.native_fb_height = 544;
+    s.scale = 1.0f;
+    return s;
+}
+
 extern "C" void portGxDrain(void) {
+    ++aurora_ttyd_counts[4];
     if (sStarted)
         aurora::gx::fifo::drain();
+}
+
+extern "C" void portGxForgetTextures(void) {
+    if (!sStarted)
+        return;
+    std::function<void()> task = [] { aurora::gx::forget_static_textures(); };
+    aurora::gx::fifo::enqueue_task_fn(&task);
+    aurora::gx::fifo::drain();
 }
 
 extern "C" void portGxAliasCopy(const void* src, const void* dest) {

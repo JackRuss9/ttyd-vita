@@ -25,7 +25,7 @@
 #define DATA "ux0:data/ttyd"
 
 unsigned int _pthread_stack_default_user = 512 * 1024;
-int _newlib_heap_size_user = 192 * 1024 * 1024;
+int _newlib_heap_size_user = 160 * 1024 * 1024;
 unsigned int sceUserMainThreadStackSize = 4 * 1024 * 1024;
 
 int ttyd_headless_main(int argc, char** argv);
@@ -152,9 +152,12 @@ void portVitaPicture(void) { sPicture = 1; }
 
 void portGxTimes(unsigned* endUs, unsigned* waitUs); /* vita/gx/gx_aurora.cpp */
 
+void portGxReport(char* out, size_t size, unsigned frames);
+void portVitaAudioTimes(unsigned* makeUs, unsigned* late); /* vita_audio.c */
+
 static int statusThread(SceSize size, void* arg) {
     static const char* const seqs[] = {"logo", "title", "game", "map change", "battle", "game over", "load"};
-    unsigned last = 0, tick = 0;
+    unsigned last = 0, tick = 0, shown = 0;
     (void)size;
     (void)arg;
     for (;;) {
@@ -168,7 +171,7 @@ static int statusThread(SceSize size, void* arg) {
         last = now;
         if (!sPicture) {
             line(1, 0xff60d0ffu, " Paper Mario: The Thousand-Year Door for the PS Vita");
-            line(2, 0xffb0b0b0u, " Test 4: starting (the first picture can take a while). Log: " DATA "/ttyd.log");
+            line(2, 0xffb0b0b0u, " Test 5: starting (the first picture can take a while). Log: " DATA "/ttyd.log");
             line(4, 0xffffffffu, " State: %s", sStage);
             line(5, 0xffffffffu, " Game frames: %u (%u in the last second)", now, n);
             line(6, 0xffffffffu, " Processor time per game frame: %u.%02u ms, the longest %u.%02u ms", n ? busy / n / 1000 : 0,
@@ -180,7 +183,14 @@ static int statusThread(SceSize size, void* arg) {
             sFb = NULL;
             sceKernelFreeMemBlock(sFbBlock);
         }
+        shown += n;
         if (++tick % 5 == 0) {
+            char report[640];
+            unsigned make = 0, late = 0;
+            portGxReport(report, sizeof report, shown);
+            portVitaAudioTimes(&make, &late);
+            printf("[vita] %s; sound %u us a second, late %u\n", report, make / 5, late);
+            shown = 0;
             printf("[vita] frame %u, %u a second, %u us of processor per frame, longest %u us (end of the drawing %u, wait for the GPU %u), sequence %d, heap %u KB\n", now, n,
                    n ? busy / n : 0, worst, n ? gxEnd / n : 0, n ? gxWait / n : 0, seq, (unsigned)mi.uordblks / 1024);
             fflush(stdout);
@@ -330,7 +340,7 @@ int main(void) {
     scePowerSetGpuXbarClockFrequency(166);
     sceCtrlSetSamplingMode(SCE_CTRL_MODE_ANALOG_WIDE);
     screenInit();
-    printf("[vita] Paper Mario TTYD for the PS Vita, test 4 (%s), main at %p\n", PORT_GAME_ID, (void*)main);
+    printf("[vita] Paper Mario TTYD for the PS Vita, test 5 (%s), main at %p\n", PORT_GAME_ID, (void*)main);
     t = sceKernelCreateThread("ttyd_status", statusThread, 0x10000100 + 10, 0x10000, 0, SCE_KERNEL_CPU_MASK_USER_2, NULL);
     if (t >= 0) {
         sceKernelStartThread(t, 0, NULL);
@@ -347,6 +357,19 @@ int main(void) {
     setenv("TTYD_USER_DIR", DATA, 1);
     setenv("TTYD_TRACE", "1", 0);
     setenv("TTYD_NO_CRASH_HANDLER", "1", 0); /* the console writes its own dump */
+    {
+        FILE* f = fopen(DATA "/env.txt", "r");
+        if (f == NULL && (f = fopen(DATA "/env.txt", "w")) != NULL) {
+            fputs("# Read at start. 1 on, 0 off.\n"
+                  "TTYD_SHOW_FPS=1\n"
+                  "TTYD_SKIP_INTRO=0\n"
+                  "TTYD_WIDESCREEN=1\n", f);
+        }
+        if (f != NULL) {
+            fclose(f);
+        }
+    }
+    setenv("TTYD_WIDESCREEN", "1", 1);
     readEnv();
     {
         SceIoStat st;
@@ -355,6 +378,9 @@ int main(void) {
         }
     }
     sceIoMkdir(DATA "/shaders", 0777);
+    /* closing while a shader compiles counted against it, and after three times it was never drawn */
+    remove(DATA "/shaders/compiling.txt");
+    remove(DATA "/shaders/failed403.txt");
     sStage = "reading the disc";
     sFrameStart = 0;
     sStage = "running";

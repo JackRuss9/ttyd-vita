@@ -8,7 +8,7 @@
 - `-Wl,-u,pthread_cancel`: sin ese símbolo libstdc++ cree que el programa no tiene hilos y `std::thread` lanza una excepción (prueba 1 en consola).
 
 ## Memoria
-- Programa: 16 MB de código, 8 de datos y 34 de bss. Memoria del juego: 64 MB. Montón: 192 MB (necesita ATTRIBUTE2=12).
+- Programa: 16 MB de código, 8 de datos y 34 de bss. Memoria del juego: 64 MB. Montón: 160 MB (necesita ATTRIBUTE2=12).
 
 ## Direcciones
 - Los guiones distinguen punteros de variables por el valor: un puntero por encima de 0xEFE82080 (-270000000) se toma por variable.
@@ -34,9 +34,26 @@
   enseña la Vita: `TTYD_SHOW_EFB=1` (con `TTYD_COPY_AT_END=1` sale negro, como en la prueba 3).
 - La imagen mide 608 de los 640 del EFB: al presentar se recorta.
 - En PC, `vita/cmake/gx-pc.cmake` enlaza el mismo renderizador con OpenGL ES: `TTYD_GX_SHOTS=N` guarda uno de cada N fotogramas.
-- Sin hacer: la caja de lo dibujado (`GXReadBoundingBox` da el recorte entero), `GXPeekARGB`, 16:9, los arreglos de dibujo que
-  Paper Cut solo activa con `TTYD_BACKEND_AURORA`.
+- `GXPeekARGB` da siempre blanco; los arreglos de dibujo que Paper Cut solo activa con `TTYD_BACKEND_AURORA` no están.
+
+## Prueba 4 en consola (4:3, 100 % de resolución, 22 minutos de juego)
+- 50-60 fps en la introducción y el título, 20 en casa de Mario, 6-12 en el puerto de Rogueport y en las escenas con mapa.
+- Se cerró al abrir el mapa del menú: memoria de vídeo agotada (810 texturas).
+- Los shaders de vértices tardan de 4 a 17 s en compilarse: la VPK lleva los 59 pares ya hechos (`vita/shader-bank`).
+
+## Cambios de la prueba 5
+- Un mapa manda de 2.000 a 8.000 listas de unos 5 vértices por fotograma. Las de una malla están seguidas en el fichero: van como
+  una (`vita/gx/gx_mesh.c`) y en la Vita la malla se queda en memoria de la gráfica (formas preparadas de tww-vita, modo 3).
+- La caja de lo dibujado se calcula de verdad y en el hilo del juego (`gx_bbox.c`): antes daba la pantalla entera y cada efecto de
+  papel copiaba la pantalla. Las esperas que solo la rodeaban sobran (`portBoxSync`).
+- Al cambiar de mapa se olvidan las texturas; más sitio para las que no caben (24 + 32 MB). `GXInvalidateTexAll` cada fotograma
+  hacía releer todas las texturas: ahora se miran 512 bytes de cada una.
+- Hilos como en Wind Waker: juego en el núcleo 0, lectura de GX en el 1, envío a la gráfica y sonido en el 2. El modo "FULL" no vale:
+  el juego reutiliza los datos en cuanto acaba el fotograma.
+- Sonido: `vita/src/vita_audio.c`, puerto BGM a 32 kHz.
+- 16:9: `widescreen_aurora.c` de Paper Cut, con `GXSetProjectionScaleX` añadido al renderizador.
+- `env.txt`: TTYD_SHOW_FPS, TTYD_SKIP_INTRO, TTYD_WIDESCREEN; para pruebas TTYD_NO_THREADS=1, TTYD_NO_MESHES=1, TTYD_NO_SOUND=1.
 
 ## Siguiente
-1. Ver la imagen en consola y su velocidad (hay salto de dibujado en Paper Cut: `TTYD_TEST_UNDRAWN`).
-2. Sonido, guardado, ajustes.
+1. Medir la prueba 5; si hace falta, el salto de dibujado de Paper Cut (`TTYD_TEST_UNDRAWN`).
+2. Menú de ajustes y trucos, estados guardados.

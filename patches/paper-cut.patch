@@ -1,5 +1,5 @@
 diff --git a/CMakeLists.txt b/CMakeLists.txt
-index d57312b9..65556bf3 100644
+index d57312b9..9c4714c1 100644
 --- a/CMakeLists.txt
 +++ b/CMakeLists.txt
 @@ -32,6 +32,9 @@ if(NOT DEFINED CMAKE_PROJECT_TOP_LEVEL_INCLUDES AND NOT "$ENV{PAPERCUT_NODEPCACH
@@ -44,20 +44,25 @@ index d57312b9..65556bf3 100644
      # PORT_AP_HEADLESS: Archipelago's client in the headless build too (ttyd_ap_headless, below), driven by the
      # game's frame and REL links instead of the mods' hooks, so its test rows run headless
      list(APPEND TTYD_DEFINES PORT_AP_HEADLESS=1)
-@@ -1017,6 +1038,12 @@ function(ttyd_embed_file in symbol out)
+@@ -1017,6 +1038,17 @@ function(ttyd_embed_file in symbol out)
  endfunction()
  if(TTYD_BACKEND STREQUAL "headless")
      file(GLOB_RECURSE headless_sources CONFIGURE_DEPENDS ${CMAKE_SOURCE_DIR}/port/src/headless/*.c)
 +    if(TTYD_GX_AURORA_DIR) # its GX, with vita/gx's adapters, in place of the one that draws nothing
 +        list(FILTER headless_sources EXCLUDE REGEX "/headless/(gx/|sdk/gx_state_pc[.]c)")
 +        list(APPEND headless_sources ${CMAKE_SOURCE_DIR}/port/src/aurora/gx_compat_aurora.c
-+            ${TTYD_VITA_DIR}/gx/gx_glue.c )
++            ${TTYD_VITA_DIR}/gx/gx_glue.c ${TTYD_VITA_DIR}/gx/gx_bbox.c ${TTYD_VITA_DIR}/gx/gx_mesh.c
++            ${CMAKE_SOURCE_DIR}/port/src/aurora/widescreen_aurora.c)
++        set_source_files_properties(${CMAKE_SOURCE_DIR}/port/src/aurora/widescreen_aurora.c PROPERTIES COMPILE_DEFINITIONS
++            "VILockAspectRatio=aurora_VILockAspectRatio;VIUnlockAspectRatio=aurora_VIUnlockAspectRatio")
 +        include_directories(${TTYD_VITA_DIR}/gx)
++        set_source_files_properties(${TTYD_VITA_DIR}/gx/gx_bbox.c PROPERTIES COMPILE_DEFINITIONS
++            "PORT_BBOX_SOURCE=\"${CMAKE_SOURCE_DIR}/port/src/headless/gx/gx_bbox_pc.c\"")
 +    endif()
      # Hardware-independent SDK sources that build unchanged on PC.
      # The matrix library: Aurora's (headless_mtx, below), so the game's
      # arithmetic rounds as on Aurora and a run plays out the same on both
-@@ -1120,6 +1147,11 @@ endforeach()
+@@ -1120,6 +1152,11 @@ endforeach()
  # An object library so every MusyX symbol is in the executable for the RELs.
  add_library(musyx_pc OBJECT ${TTYD_MUSYX_SOURCES})
  ttyd_game_target(musyx_pc)
@@ -69,7 +74,7 @@ index d57312b9..65556bf3 100644
  # Quote-only: musyx/sal.h must not shadow the system <sal.h> (MSVC vcruntime.h).
  target_compile_options(musyx_pc PRIVATE -iquote ${CMAKE_SOURCE_DIR}/libs/musyx/include/musyx)
  if(TTYD_BACKEND STREQUAL "aurora")
-@@ -1153,7 +1185,7 @@ if(TTYD_BACKEND STREQUAL "aurora")
+@@ -1153,7 +1190,7 @@ if(TTYD_BACKEND STREQUAL "aurora")
      set_source_files_properties(${CMAKE_SOURCE_DIR}/libs/lua/src/ltable.c ${CMAKE_SOURCE_DIR}/libs/lua/src/lstring.c
          PROPERTIES COMPILE_DEFINITIONS LUA_PORT_POINTER_HASH=1)
      target_compile_definitions(lua PRIVATE _CRT_SECURE_NO_WARNINGS=1)
@@ -78,7 +83,7 @@ index d57312b9..65556bf3 100644
  endif()
  
  # Opus: the decoder only, from RFC 6716's reference implementation (libs/opus_rfc6716, BSD licence in its
-@@ -1173,7 +1205,7 @@ else()
+@@ -1173,7 +1210,7 @@ else()
      target_compile_definitions(ttyd_opus PRIVATE OPUS_BUILD VAR_ARRAYS)
      target_compile_options(ttyd_opus PRIVATE -w)
  endif()
@@ -87,7 +92,7 @@ index d57312b9..65556bf3 100644
  
  # Recomp Achievements' library (libs/rl_achievements, v1.2.0 of github.com/elripalda/RecompAchievements, its own
  # licence in LICENSE, with cJSON and rcheevos' runtime under MIT; docs/THIRD_PARTY.md): the achievements earned, told
-@@ -1198,7 +1230,7 @@ elseif(NOT EMSCRIPTEN)
+@@ -1198,7 +1235,7 @@ elseif(NOT EMSCRIPTEN)
      find_package(Threads REQUIRED)
      target_link_libraries(ttyd_rl_ach PUBLIC Threads::Threads)
  endif()
@@ -96,7 +101,7 @@ index d57312b9..65556bf3 100644
  
  # libvpx 1.15.2's VP9 decoder (libs/libvpx, BSD licence in its LICENSE, with its PATENTS grant; docs/THIRD_PARTY.md):
  # the remake's movies from the player's own dump (port/src/aurora/remake_movie_aurora.c, port/remake_movie.h).
-@@ -1219,7 +1251,7 @@ if(TTYD_BACKEND STREQUAL "aurora")
+@@ -1219,7 +1256,7 @@ if(TTYD_BACKEND STREQUAL "aurora")
          find_package(Threads REQUIRED)
          target_link_libraries(ttyd_vpx PRIVATE Threads::Threads)
      endif()
@@ -105,7 +110,7 @@ index d57312b9..65556bf3 100644
  endif()
  
  # Save states (port/src/aurora/savestate_aurora.c; Aurora with static RELs):
-@@ -3311,3 +3343,15 @@ if(TTYD_SETTINGS_LAYOUT_CHECK AND TTYD_BACKEND STREQUAL "aurora" AND NOT CMAKE_C
+@@ -3311,3 +3348,15 @@ if(TTYD_SETTINGS_LAYOUT_CHECK AND TTYD_BACKEND STREQUAL "aurora" AND NOT CMAKE_C
          COMMAND $<TARGET_FILE:ttyd> --settings-layout-check
          COMMENT "Checking every setting has its place (settings_layout.cpp)")
  endif()
@@ -143,16 +148,177 @@ index dd388ab3..5ac63078 100644
  
  typedef void (*VIRetraceCallback)(u32 retraceCount);
  
+diff --git a/libs/musyx/src/musyx/runtime/hw_pc.c b/libs/musyx/src/musyx/runtime/hw_pc.c
+index d44fdf6a..2c7186e1 100644
+--- a/libs/musyx/src/musyx/runtime/hw_pc.c
++++ b/libs/musyx/src/musyx/runtime/hw_pc.c
+@@ -533,12 +533,24 @@ void salPcHeadlessWrite(const s16* frames, u32 count) {
+ 
+ /* Call once per video frame (VIWaitForRetrace): renders the 32 kHz frames due
+  * for `seconds` of elapsed time. */
++#ifdef __vita__
++/* the console's own thread makes the sound (vita/src/vita_audio.c), as the device's does in Aurora's build */
++int salPcStarted(void) { return sStarted; }
++#endif
+ void salPcHeadlessPump(double seconds) {
+   s16 buf[QUANTUM_FRAMES * 2];
+   s16 out[DEVICE_FRAMES_MAX * 2];
+   if (!sStarted) {
+     return;
+   }
++#ifdef __vita__
++  {
++    extern int portVitaAudio(void);
++    if (portVitaAudio()) {
++      return;
++    }
++  }
++#endif
+   sPumpDue += seconds * OUTPUT_RATE;
+   if (sPumpDue > OUTPUT_RATE / 4) {
+     sPumpDue = OUTPUT_RATE / 4; /* don't try to catch up after a stall */
+diff --git a/port/include/aurora_overlay/dolphin/gx/GXCull.h b/port/include/aurora_overlay/dolphin/gx/GXCull.h
+new file mode 100644
+index 00000000..4b8047f7
+--- /dev/null
++++ b/port/include/aurora_overlay/dolphin/gx/GXCull.h
+@@ -0,0 +1,7 @@
++/* Aurora's GXCull.h; the bounding box's copy of the scissor (vita/gx/gx_bbox.c). */
++#include_next <dolphin/gx/GXCull.h>
++#if defined(TTYD_GX_AURORA) && !defined(TTYD_BBOX_SELF) && !defined(__cplusplus) && !defined(PORT_AURORA_OVERLAY_GXCULL_H)
++#define PORT_AURORA_OVERLAY_GXCULL_H
++void portGXBboxScissor(u32 left, u32 top, u32 width, u32 height);
++#define GXSetScissor(l, t, w, h) (portGXBboxScissor((l), (t), (w), (h)), GXSetScissor((l), (t), (w), (h)))
++#endif
+diff --git a/port/include/aurora_overlay/dolphin/gx/GXDispList.h b/port/include/aurora_overlay/dolphin/gx/GXDispList.h
+new file mode 100644
+index 00000000..d10a29ea
+--- /dev/null
++++ b/port/include/aurora_overlay/dolphin/gx/GXDispList.h
+@@ -0,0 +1,8 @@
++/* Aurora's GXDispList.h; the lists called while a box is open are read for it (vita/gx/gx_bbox.c). */
++#include_next <dolphin/gx/GXDispList.h>
++#if defined(TTYD_GX_AURORA) && !defined(TTYD_BBOX_SELF) && !defined(__cplusplus) && !defined(PORT_AURORA_OVERLAY_GXDISPLIST_H)
++#define PORT_AURORA_OVERLAY_GXDISPLIST_H
++extern int gBoxArmed;
++void boxCallDisplayList(void* list, u32 nbytes);
++#define GXCallDisplayList(l, n) (gBoxArmed ? boxCallDisplayList((void*)(l), (n)) : (void)0, GXCallDisplayList((l), (n)))
++#endif
+diff --git a/port/include/aurora_overlay/dolphin/gx/GXGeometry.h b/port/include/aurora_overlay/dolphin/gx/GXGeometry.h
+index 64c0718b..4316e24e 100644
+--- a/port/include/aurora_overlay/dolphin/gx/GXGeometry.h
++++ b/port/include/aurora_overlay/dolphin/gx/GXGeometry.h
+@@ -12,5 +12,20 @@ void portGXSetTexCoordGen2(GXTexCoordID dst_coord, GXTexGenType func, GXTexGenSr
+                            GXBool normalize, u32 postmtx);
+ #define GXSetTexCoordGen2 portGXSetTexCoordGen2
+ #define GXSetTexCoordGen(dst, func, src, mtx) portGXSetTexCoordGen2((dst), (func), (src), (mtx), GX_FALSE, GX_PTIDENTITY)
++#if defined(TTYD_GX_AURORA) && !defined(TTYD_BBOX_SELF) /* the box's copy of the state (vita/gx/gx_bbox.c) */
++extern int gBoxArmed;
++void boxClearVtxDesc(void);
++void boxSetVtxDesc(GXAttr attr, GXAttrType type);
++void boxSetVtxDescv(const GXVtxDescList* list);
++void boxSetVtxAttrFmt(GXVtxFmt vtxfmt, GXAttr attr, GXCompCnt cnt, GXCompType type, u8 frac);
++void boxSetVtxAttrFmtv(GXVtxFmt vtxfmt, const GXVtxAttrFmtList* list);
++void portBoxBegin(int fmt);
++#define GXClearVtxDesc() (boxClearVtxDesc(), GXClearVtxDesc())
++#define GXSetVtxDesc(a, t) (boxSetVtxDesc((a), (t)), GXSetVtxDesc((a), (t)))
++#define GXSetVtxDescv(l) (boxSetVtxDescv(l), GXSetVtxDescv(l))
++#define GXSetVtxAttrFmt(v, a, c, t, f) (boxSetVtxAttrFmt((v), (a), (c), (t), (f)), GXSetVtxAttrFmt((v), (a), (c), (t), (f)))
++#define GXSetVtxAttrFmtv(v, l) (boxSetVtxAttrFmtv((v), (l)), GXSetVtxAttrFmtv((v), (l)))
++#define GXBegin(p, f, n) (gBoxArmed ? portBoxBegin(f) : (void)0, GXBegin((p), (f), (n)))
++#endif
+ #endif
+ #endif
+diff --git a/port/include/aurora_overlay/dolphin/gx/GXTransform.h b/port/include/aurora_overlay/dolphin/gx/GXTransform.h
+index a0738319..aaccedc2 100644
+--- a/port/include/aurora_overlay/dolphin/gx/GXTransform.h
++++ b/port/include/aurora_overlay/dolphin/gx/GXTransform.h
+@@ -22,16 +22,41 @@ void portGXProjectAt(f32 x, f32 y, f32 z, const f32 mtx[3][4], const f32* pm, co
+                      f32* sz, const char* file, int line);
+ extern int portNanCheckOn;
+ void portNanMatrix(const char* what, const void* m, int rows, const char* file, int line);
++#if defined(TTYD_GX_AURORA) && !defined(TTYD_BBOX_SELF) /* the box's copy of the state (vita/gx/gx_bbox.c) */
++void portBoxProjection(const f32 m[4][4], int ortho);
++void portGXBboxProjection(const f32 p[6], int ortho);
++void portGXBboxViewport(f32 left, f32 top, f32 width, f32 height, u32 field);
++void boxLoadPosMtxImm(const f32 mtx[3][4], u32 id);
++void boxSetCurrentMtx(u32 id);
++#define GXSetCurrentMtx(id) (boxSetCurrentMtx(id), GXSetCurrentMtx(id))
++static inline void portGXSetProjectionv(const f32* p) {
++    portGXBboxProjection(p + 1, p[0] != 0.0f);
++    GXSetProjectionv(p);
++}
++static inline void portGXSetViewportJ(f32 l, f32 t, f32 w, f32 h, f32 n, f32 f, u32 field) {
++    portGXBboxViewport(l, t, w, h, field);
++    GXSetViewportJitter(l, t, w, h, n, f, field);
++}
++#define GXSetProjectionv(p) portGXSetProjectionv(p)
++#define GXSetViewport(l, t, w, h, n, f) portGXSetViewportJ((l), (t), (w), (h), (n), (f), 1)
++#define GXSetViewportJitter(l, t, w, h, n, f, d) portGXSetViewportJ((l), (t), (w), (h), (n), (f), (d))
++#endif
+ static inline void portGXSetProjectionAt(const void* m, GXProjectionType type, const char* file, int line) {
+     if (portNanCheckOn) {
+         portNanMatrix("projection", m, 4, file, line);
+     }
++#if defined(TTYD_GX_AURORA) && !defined(TTYD_BBOX_SELF)
++    portBoxProjection((const f32(*)[4])m, type == GX_ORTHOGRAPHIC);
++#endif
+     GXSetProjection(m, type);
+ }
+ static inline void portGXLoadPosMtxImmAt(const void* m, u32 id, const char* file, int line) {
+     if (portNanCheckOn) {
+         portNanMatrix("position matrix", m, 3, file, line);
+     }
++#if defined(TTYD_GX_AURORA) && !defined(TTYD_BBOX_SELF)
++    boxLoadPosMtxImm((const f32(*)[4])m, id);
++#endif
+     GXLoadPosMtxImm(m, id);
+ }
+ #define GXProject(x, y, z, mtx, pm, vp, sx, sy, sz) portGXProjectAt(x, y, z, mtx, pm, vp, sx, sy, sz, __FILE__, __LINE__)
+diff --git a/port/include/aurora_overlay/dolphin/gx/GXVert.h b/port/include/aurora_overlay/dolphin/gx/GXVert.h
+index 74a4f275..d1d41452 100644
+--- a/port/include/aurora_overlay/dolphin/gx/GXVert.h
++++ b/port/include/aurora_overlay/dolphin/gx/GXVert.h
+@@ -14,7 +14,27 @@ extern volatile PPCWGPipe portAuroraNoWGPipe
+ /* $TTYD_NAN_CHECK (gx_compat_aurora.c): each position, normal and texture
+  * coordinate the game sends checked for NaN and infinity, and reported with
+  * the file and line that sent it ("[nan] ..."). Off: one load and a branch. */
+-#ifndef __cplusplus /* (the game's C; C++ and the mods' headers see Aurora's own calls) */
++#if defined(TTYD_GX_AURORA)
++#if !defined(TTYD_BBOX_SELF) && !defined(__cplusplus) /* positions go to an open box too (vita/gx/gx_bbox.c) */
++extern int gBoxArmed;
++void portBoxIndex(unsigned idx);
++void portBoxFloat(f32 x, f32 y, f32 z);
++void portBoxFixed(int x, int y, int z);
++#define PORT_BOX(x) (__builtin_expect(gBoxArmed, 0) ? (x) : (void)0)
++static inline void portV1x8(u8 i) { PORT_BOX(portBoxIndex(i)); GXPosition1x8(i); }
++static inline void portV1x16(u16 i) { PORT_BOX(portBoxIndex(i)); GXPosition1x16(i); }
++static inline void portV3f(f32 x, f32 y, f32 z) { PORT_BOX(portBoxFloat(x, y, z)); GXPosition3f32(x, y, z); }
++static inline void portV2f(f32 x, f32 y) { PORT_BOX(portBoxFloat(x, y, 0.0f)); GXPosition2f32(x, y); }
++static inline void portV3s(s16 x, s16 y, s16 z) { PORT_BOX(portBoxFixed(x, y, z)); GXPosition3s16(x, y, z); }
++static inline void portV2s(s16 x, s16 y) { PORT_BOX(portBoxFixed(x, y, 0)); GXPosition2s16(x, y); }
++#define GXPosition1x8 portV1x8
++#define GXPosition1x16 portV1x16
++#define GXPosition3f32 portV3f
++#define GXPosition2f32 portV2f
++#define GXPosition3s16 portV3s
++#define GXPosition2s16 portV2s
++#endif
++#elif !defined(__cplusplus) /* (the game's C; C++ and the mods' headers see Aurora's own calls) */
+ extern int portNanCheckOn;
+ void portNanVertex(const char* what, f32 x, f32 y, f32 z, const char* file, int line);
+ static inline int portNanBad(f32 v) { /* NaN or infinity, by its bits (whatever the float flags) */
 diff --git a/port/include/port/aurora_compat.h b/port/include/port/aurora_compat.h
-index e02ae69e..69db39af 100644
+index e02ae69e..3eb17404 100644
 --- a/port/include/port/aurora_compat.h
 +++ b/port/include/port/aurora_compat.h
-@@ -33,4 +33,11 @@ void portGXSetArraySized(int attr, const void* data, unsigned char stride, unsig
+@@ -33,4 +33,12 @@ void portGXSetArraySized(int attr, const void* data, unsigned char stride, unsig
   * u16, color a u32* holding 0xAARRGGBB. */
  void GXPeekARGB(unsigned short x, unsigned short y, unsigned int* color);
  
 +#ifdef TTYD_GX_AURORA
 +/* that Aurora's GXReadBoundingBox has another order of arguments, and no box (vita/gx/gx_glue.c) */
++#define portBoxSync() ((void)0) /* (a box is measured on the game's thread: vita/gx/gx_bbox.c) */
 +#define GXClearBoundingBox portGXClearBoundingBox
 +#define GXReadBoundingBox portGXReadBoundingBox
 +
@@ -160,7 +326,7 @@ index e02ae69e..69db39af 100644
 +#endif
  #endif
 diff --git a/port/include/port_prefix.h b/port/include/port_prefix.h
-index f16b841d..2c1fb8cd 100644
+index f16b841d..36160a81 100644
 --- a/port/include/port_prefix.h
 +++ b/port/include/port_prefix.h
 @@ -34,7 +34,7 @@ PORT_COFF_SECTIONS(".data$ttyd_snap_m", ".bss$ttyd_snap_m")
@@ -182,8 +348,16 @@ index f16b841d..2c1fb8cd 100644
  #ifndef __cplusplus
  /* The maths functions whose results differ between C libraries: the
   * GameCube's own (MSL's fdlibm, port/include/port/fdlibm_pc.h), the same on
+@@ -156,4 +158,7 @@ static inline unsigned int __cntlzw(unsigned int x) {
+     return x == 0 ? 32 : (unsigned int)__builtin_clz(x);
+ }
+ #endif
++#ifndef portBoxSync /* the wait for the drawing around a bounding box */
++#define portBoxSync() sysWaitDrawSync()
++#endif
+ #endif
 diff --git a/port/src/aurora/gx_compat_aurora.c b/port/src/aurora/gx_compat_aurora.c
-index bbab6583..096999e5 100644
+index bbab6583..556dc7bd 100644
 --- a/port/src/aurora/gx_compat_aurora.c
 +++ b/port/src/aurora/gx_compat_aurora.c
 @@ -8,6 +8,14 @@
@@ -201,7 +375,16 @@ index bbab6583..096999e5 100644
  static void portNanArray(const void* data, unsigned int size, void* caller);
  
  /* Bytes Aurora copies for an array the game passed without a size, and its
-@@ -97,6 +105,7 @@ void portGXSetArraySized(int attr, const void* data, unsigned char stride, unsig
+@@ -94,9 +102,16 @@ void portGXSetArraySized(int attr, const void* data, unsigned char stride, unsig
+         /* $TTYD_NAN_CHECK: a position array the game built (skinned vertices, effects), of a known size */
+         portNanArray(data, size, __builtin_return_address(0));
+     }
++#ifdef TTYD_GX_AURORA
++    if (attr == GX_VA_POS) {
++        void boxSetArray(GXAttr attr, void* base_ptr, u8 stride);
++        boxSetArray(GX_VA_POS, (void*)data, stride);
++    }
++#endif
      GXSetArray((GXAttr)attr, data, size, stride, le != 0);
  }
  
@@ -209,7 +392,7 @@ index bbab6583..096999e5 100644
  /* EFB color peek over Aurora's asynchronous readback: returns the value the
   * previous request produced (a frame or two old), then requests a new one. */
  void GXPeekARGB(unsigned short x, unsigned short y, unsigned int* color) {
-@@ -114,6 +123,7 @@ void GXPeekARGB(unsigned short x, unsigned short y, unsigned int* color) {
+@@ -114,6 +129,7 @@ void GXPeekARGB(unsigned short x, unsigned short y, unsigned int* color) {
      }
      *color = sLast;
  }
@@ -217,6 +400,33 @@ index bbab6583..096999e5 100644
  
  /* The 2004 SDK's EURGB60 mode (GXFrameBuf.c); Aurora defines the others. */
  GXRenderModeObj GXEurgb60Hz480IntDf = {
+diff --git a/port/src/aurora/widescreen_aurora.c b/port/src/aurora/widescreen_aurora.c
+index d03bc0f4..c5b954ef 100644
+--- a/port/src/aurora/widescreen_aurora.c
++++ b/port/src/aurora/widescreen_aurora.c
+@@ -19,6 +19,11 @@
+ #include "port/theatre_frame.h"
+ #include "port/widescreen.h"
+ #include "wide_x.h"
++#ifdef TTYD_GX_AURORA /* (vita/gx/gx_aurora.cpp; Aurora's VI is renamed there) */
++AuroraWindowSize aurora_get_window_size(void);
++void VILockAspectRatio(int width, int height);
++void VIUnlockAspectRatio(void);
++#endif
+ #include <stdio.h>
+ #if defined(__APPLE__)
+ #include <TargetConditionals.h>
+@@ -120,6 +125,10 @@ static float sceneLimit(void) {
+     if (angleView() >= 0) {
+         return 0.0f; /* bars per camera angle instead (below) */
+     }
++#ifdef TTYD_GX_AURORA /* (the picture keeps its size: making another is a stall, for one room with no bars of its own) */
++    (void)i;
++    return 0.0f;
++#endif
+     for (i = 0; i < sizeof(kRoomLimits) / sizeof(kRoomLimits[0]); i++) {
+         if (strcmp(gp->currentMapName, kRoomLimits[i].map) == 0) {
+             return kRoomLimits[i].widest;
 diff --git a/port/src/common/discover_pc.c b/port/src/common/discover_pc.c
 index b5baccde..aa79d360 100644
 --- a/port/src/common/discover_pc.c
@@ -278,16 +488,57 @@ index e7c69296..848b117f 100644
      if (bind(s, (struct sockaddr*)&a6, sizeof(a6)) != 0 || listen(s, 4) != 0) {
          ssLog("net: can't listen on port %d", S.port);
          closeSocket(s);
+diff --git a/port/src/headless/gx/gx_bbox_pc.c b/port/src/headless/gx/gx_bbox_pc.c
+index 3283a7cb..fdd45669 100644
+--- a/port/src/headless/gx/gx_bbox_pc.c
++++ b/port/src/headless/gx/gx_bbox_pc.c
+@@ -536,6 +536,9 @@ void portGXBboxScissor(u32 left, u32 top, u32 width, u32 height) {
+ 
+ void GXClearBoundingBox(void) {
+     flush();
++#ifdef TTYD_GX_AURORA
++    gBoxArmed = 1;
++#endif
+     sArmed = TRUE;
+     sUnknown = FALSE;
+     sLeft = sTop = FLT_MAX; /* (Aurora's reset: an empty extent) */
+@@ -568,6 +571,9 @@ void GXReadBoundingBox(u16* left, u16* top, u16* right, u16* bottom) {
+             sResult[3] = (u16)ceilf(clampf(sBottom, y0, y1));
+         }
+         sArmed = FALSE;
++#ifdef TTYD_GX_AURORA
++        gBoxArmed = 0;
++#endif
+     }
+     *left = sResult[0];
+     *top = sResult[1];
 diff --git a/port/src/headless/platform/headless.c b/port/src/headless/platform/headless.c
-index 96bdd573..5987e8c5 100644
+index 96bdd573..e6acc025 100644
 --- a/port/src/headless/platform/headless.c
 +++ b/port/src/headless/platform/headless.c
-@@ -740,7 +740,7 @@ static void headlessSet(const char* key, const char* value) {
+@@ -495,6 +495,7 @@ int portVersusStopTime(const void* attacker, int time) {
+     return time;
+ }
+ 
++#ifndef TTYD_GX_AURORA /* (widescreen_aurora.c) */
+ /* Photo mode's depth of field (view_pc.c) asks the frame's shape: 4:3 here. */
+ int portWidescreenWide(void) {
+     return 0;
+@@ -560,6 +561,8 @@ void portWideBedShot(int on) {
+     (void)on;
+ }
+ 
++#endif
++
+ int portVersusAutoCommand(const void* unit) {
+     (void)unit;
+     return -1;
+@@ -740,7 +743,7 @@ static void headlessSet(const char* key, const char* value) {
  /* the fields into the game's globals */
  static void headlessGlobals(void) {
      static const int kTextSpeeds[] = {100, 200, 400, 10000};
 -    gPortSkipIntro = sFields[0].value;
-+    gPortSkipIntro = sFields[0].value || getenv("TTYD_SKIP_INTRO") != NULL;
++    gPortSkipIntro = sFields[0].value || (getenv("TTYD_SKIP_INTRO") != NULL && getenv("TTYD_SKIP_INTRO")[0] == '1');
      gPortTextSpeed = kTextSpeeds[sFields[1].value];
      gPortRunSpeed = sFields[2].value / 100.0f;
      gPortAcCue = sFields[3].value;
@@ -507,7 +758,7 @@ index fd216038..71792c08 100644
 +
 +#endif
 diff --git a/port/src/headless/sdk/vi_pc.c b/port/src/headless/sdk/vi_pc.c
-index 3df2e81b..dc79867e 100644
+index 3df2e81b..50845bd8 100644
 --- a/port/src/headless/sdk/vi_pc.c
 +++ b/port/src/headless/sdk/vi_pc.c
 @@ -43,7 +43,15 @@ static void sleepTicks(OSTime ticks) {
@@ -527,7 +778,7 @@ index 3df2e81b..dc79867e 100644
  
  /* $TTYD_FAST: no waits (one read of the clock, as Aurora's waitUntil) */
  /* (and a clock moved back under the schedule, as Aurora's: a shared battle on the host's clock, a save state,
-@@ -147,8 +155,27 @@ static void paceFrame(void) {
+@@ -147,8 +155,31 @@ static void paceFrame(void) {
      sNextRetrace += FIELD_TICKS;
  }
  
@@ -547,6 +798,10 @@ index 3df2e81b..dc79867e 100644
 +#endif
      paceFrame();
 +#ifdef TTYD_GX_AURORA
++    {
++        void portWidescreenFrame(void); /* 16:9 or 4:3, as the settings and the scene ask (widescreen_aurora.c) */
++        portWidescreenFrame();
++    }
 +    portGxFrameBegin();
 +#endif
 +#ifdef __vita__
@@ -555,7 +810,7 @@ index 3df2e81b..dc79867e 100644
      if (!portPlatformPoll()) {
          exit(0);
      }
-@@ -177,7 +204,11 @@ void VIWaitForRetrace(void) {
+@@ -177,7 +208,11 @@ void VIWaitForRetrace(void) {
      }
  }
  
@@ -625,6 +880,117 @@ index bf2895ae..ac0fba16 100644
  #define AUD_POS(x, y, z)            \
      do {                            \
          f32 _x = (x);               \
+diff --git a/src/driver/animdrv.c b/src/driver/animdrv.c
+index 9b1210f3..cd5b4332 100644
+--- a/src/driver/animdrv.c
++++ b/src/driver/animdrv.c
+@@ -7887,7 +7887,7 @@ static void animPaperPoseDispSub(s32 unused, AnimationPose* arg) {
+ #endif
+     scale *= 25.74f / (d->bboxMax.y - d->bboxMin.y);
+     hh = 0.75f * DEMOGetRenderModeObj()->efbHeight;
+-    sysWaitDrawSync();
++    portBoxSync();
+     GXClearBoundingBox();
+     MTXTrans(m, 0.0f, 0.25f * -(f32)DEMOGetRenderModeObj()->efbHeight - d->bboxMin.y * scale, 0.0f);
+     flags = pose->flags;
+@@ -7922,7 +7922,7 @@ static void animPaperPoseDispSub(s32 unused, AnimationPose* arg) {
+ #ifdef TARGET_PC
+     pose = arg;
+ #endif
+-    sysWaitDrawSync();
++    portBoxSync();
+     GXReadBoundingBox(&left, &top, &right, &bottom);
+ #ifdef TARGET_PC
+     {
+@@ -8065,13 +8065,13 @@ int portAnimCaptureDraw(int poseId, const char* anim, f32 frame, int mirror, int
+     pose->materialColor = (GXColor){0xFF, 0xFF, 0xFF, 0xFF};
+     pose->materialColor2 = (GXColor){0xFF, 0xFF, 0xFF, 0xFF};
+     pose->materialLightFlag = 0;
+-    sysWaitDrawSync();
++    portBoxSync();
+     GXClearBoundingBox();
+     portPaperBoxBegin();
+     if (!remake || !portRemakePaperCapture(poseId, m, scale, 0 /* (the sheet shows it as taken) */)) {
+         _animPoseDrawMtx(pose, m, 2, 0.0f, scale);
+     }
+-    sysWaitDrawSync();
++    portBoxSync();
+     GXReadBoundingBox(&left, &top, &right, &bottom);
+     if (portPaperBoxEnd(&l2, &t2, &r2, &b2) && left <= right) {
+         left = l2, top = t2, right = r2, bottom = b2;
+@@ -8161,7 +8161,7 @@ void animPoseDisp_MakeExtTexture(const char* group, const char* anim, f32 frame,
+ 
+     hw = 0.5f * DEMOGetRenderModeObj()->fbWidth;
+     hh = 0.75f * DEMOGetRenderModeObj()->efbHeight;
+-    sysWaitDrawSync();
++    portBoxSync();
+     GXClearBoundingBox();
+     MTXTrans(m, 0.0f, 0.25f * -(f32)DEMOGetRenderModeObj()->efbHeight, 0.0f);
+     flags = pose->flags;
+@@ -8179,7 +8179,7 @@ void animPoseDisp_MakeExtTexture(const char* group, const char* anim, f32 frame,
+     pose->materialColor2 = col2;
+     pose->flags = flags;
+     pose->materialFlag = matFlag;
+-    sysWaitDrawSync();
++    portBoxSync();
+     GXReadBoundingBox(&left, &top, &right, &bottom);
+     if (left > right) {
+         top = left = 0;
+diff --git a/src/driver/camdrv.c b/src/driver/camdrv.c
+index 4fd2bd0e..59a2d560 100644
+--- a/src/driver/camdrv.c
++++ b/src/driver/camdrv.c
+@@ -11,8 +11,10 @@
+ #include "sdk/DEMOInit.h"
+ #include "memory.h"
+ #include "party.h"
+-#if defined(TARGET_PC) && defined(TTYD_BACKEND_AURORA)
++#if defined(TARGET_PC) && (defined(TTYD_BACKEND_AURORA) || defined(TTYD_GX_AURORA))
+ #include "port/widescreen.h"
++#endif
++#if defined(TARGET_PC) && defined(TTYD_BACKEND_AURORA)
+ #include "port/stereo.h"
+ #include "port/interp_replay.h"
+ #include "port/p2_window.h"
+@@ -454,8 +456,10 @@ void camDraw(void) {
+                 camEvalNearFar(camera);
+                 MTXPerspective(camera->projection, camera->fovY, camera->aspect, camera->near, camera->far);
+             }
+-#if defined(TARGET_PC) && defined(TTYD_BACKEND_AURORA)
++#if defined(TARGET_PC) && (defined(TTYD_BACKEND_AURORA) || defined(TTYD_GX_AURORA))
+             portWidescreenCamera(cameraId);
++#endif
++#if defined(TARGET_PC) && defined(TTYD_BACKEND_AURORA)
+             portStereoCamera(cameraId);
+             portSplitScreenCamera(cameraId);
+ #endif
+@@ -473,7 +477,7 @@ void camDraw(void) {
+ #ifdef TARGET_PC
+     portViewEnd(); /* the game's own camera again */
+ #endif
+-#if defined(TARGET_PC) && defined(TTYD_BACKEND_AURORA)
++#if defined(TARGET_PC) && (defined(TTYD_BACKEND_AURORA) || defined(TTYD_GX_AURORA))
+     portWidescreenCameraDone();
+ #endif
+     dispReInit();
+@@ -495,7 +499,7 @@ void portCamDrawOne(CameraId cameraId, DispCallback callback) {
+     GXSetViewport(camera->viewport[0], camera->viewport[1], camera->viewport[2], camera->viewport[3],
+                   camera->viewport[4], camera->viewport[5]);
+     GXSetScissor(camera->scissor[0], camera->scissor[1], camera->scissor[2], camera->scissor[3]);
+-#ifdef TTYD_BACKEND_AURORA
++#if (defined(TTYD_BACKEND_AURORA) || defined(TTYD_GX_AURORA))
+     portWidescreenCamera(cameraId);
+ #endif
+     GXSetProjection(camera->projection, camera->projType);
+@@ -509,7 +513,7 @@ void portCamDrawOne(CameraId cameraId, DispCallback callback) {
+     GXSetAlphaCompare(GX_GEQUAL, 0x80, GX_AOP_OR, GX_NEVER, 0);
+     GXSetZMode(GX_TRUE, GX_LEQUAL, GX_TRUE);
+     callback(cameraId, NULL);
+-#ifdef TTYD_BACKEND_AURORA
++#if (defined(TTYD_BACKEND_AURORA) || defined(TTYD_GX_AURORA))
+     portWidescreenCameraDone();
+ #endif
+     currentCamNo = was;
 diff --git a/src/driver/extdrv.c b/src/driver/extdrv.c
 index 948c44dc..d3b2aec8 100644
 --- a/src/driver/extdrv.c
@@ -647,6 +1013,19 @@ index 948c44dc..d3b2aec8 100644
      portGXSetArraySized(GX_VA_TEX0, wp->uvs, 8, 8 * sizeof(f32)); /* (UVs in the entry function) */
  #else
      GXSetArray(GX_VA_TEX0, wp->uvs, 8);
+diff --git a/src/driver/fadedrv.c b/src/driver/fadedrv.c
+index c8c2d5a4..c301024a 100644
+--- a/src/driver/fadedrv.c
++++ b/src/driver/fadedrv.c
+@@ -2036,7 +2036,7 @@ static void disp_maku(CameraId camId, void* param) {
+         PSMTXConcat(mtx2, mtx, mtx);
+     }
+ #endif
+-#if defined(TARGET_PC) && defined(TTYD_BACKEND_AURORA)
++#if defined(TARGET_PC) && (defined(TTYD_BACKEND_AURORA) || defined(TTYD_GX_AURORA))
+     /* widescreen: the title's side curtains (on the unscaled fade camera) reach the frame's edges at 16:9 but
+      * end short of them wider than that (21:9 and on): moved out from the middle with the frame's width past
+      * 16:9, so they keep reaching the edges */
 diff --git a/src/driver/imgdrv.c b/src/driver/imgdrv.c
 index 7937ac3c..575fe7b5 100644
 --- a/src/driver/imgdrv.c
@@ -660,6 +1039,278 @@ index 7937ac3c..575fe7b5 100644
  					/* PC port: the offscreen copy is a GPU texture (its memory holds no
  					 * pixels); the kept capture samples the same texture */
  					GXAliasCopyTex(buf->address, sh->data->address);
+diff --git a/src/driver/mapdrv.c b/src/driver/mapdrv.c
+index 8171e3b4..1cc66124 100644
+--- a/src/driver/mapdrv.c
++++ b/src/driver/mapdrv.c
+@@ -107,6 +107,18 @@ static void portMapRegisterVtxArrays(const MapVcdTable* vcd, const void* dat, u3
+         portMapRegisterVtxArray(vcd->texCoords[i], 8, dat, datSize);
+     }
+ }
++/* the packed arrays of a ver1.02 file: s16 positions, s8 normals, s16 texture coordinates */
++static void portMapRegisterPackedArrays(const MapVcdTable* vcd, const void* dat, u32 datSize) {
++    int i;
++    if (vcd == NULL || dat == NULL) {
++        return;
++    }
++    portMapRegisterVtxArray(vcd->positions, 6, dat, datSize);
++    portMapRegisterVtxArray(vcd->normals, 3, dat, datSize);
++    for (i = 0; i < 8; i++) {
++        portMapRegisterVtxArray(vcd->texCoords[i], 4, dat, datSize);
++    }
++}
+ #endif
+ 
+ static void mapBuildTexture(MapObject* obj, TEXPalette* texture, void* table);
+@@ -1041,6 +1053,12 @@ found:
+  * the joint tree as map and hit objects (scaled x10), the map's lights and fog, the camera road (field only),
+  * textures, bounding box corners, animation table and display lists.
+  */
++#ifdef TTYD_GX_AURORA
++void portGxMapsChanged(void); /* vita/gx/gx_mesh.c */
++void portGxMesh(const MapFileMesh* mesh);
++#else
++#define portGxMapsChanged() ((void)0)
++#endif
+ static void _mapLoad(MapWork* wp, BOOL group, const char* map) {
+     MapFileInfo* info;
+     u32 datSize, k;
+@@ -1109,6 +1127,7 @@ static void _mapLoad(MapWork* wp, BOOL group, const char* map) {
+     wp->entries[group].fogTable = portMapChunk(wp->entries[group].pcMap, "fog_table");
+     wp->entries[group].materialNameTable = portMapChunk(wp->entries[group].pcMap, "material_name_table");
+     wp->entries[group].vcdTable = portMapChunk(wp->entries[group].pcMap, "vcd_table");
++    portGxMapsChanged();
+     portMapRegisterVtxArrays(wp->entries[group].vcdTable, wp->entries[group].dat, wp->entries[group].datSize);
+     if (info == NULL) {
+         OSPanic(__FILE__, __LINE__, "map %s: bad map file (no information chunk)", map);
+@@ -1131,6 +1150,9 @@ static void _mapLoad(MapWork* wp, BOOL group, const char* map) {
+         MapWork* w;
+         if (strcmp(info->version, "ver1.02") == 0) {
+             wp->entries[group].flags |= MAPENT_FLAG_VER_1_02;
++#ifdef TARGET_PC
++            portMapRegisterPackedArrays(wp->entries[group].vcdTable, wp->entries[group].dat, wp->entries[group].datSize);
++#endif
+         } else {
+             wp->entries[group].flags &= 0x7FFF;
+         }
+@@ -1275,6 +1297,7 @@ void mapUnLoad(void) {
+ 
+ #if VERSION >= VERSION_JP
+     sysWaitDrawSync();
++    portGxMapsChanged();
+ #endif
+ #ifdef TARGET_PC
+     portRemakeMapUnLoad(); /* Remake maps: no room drawn until the next mapLoad (the title loads none) */
+@@ -1460,6 +1483,7 @@ void bmapUnLoad(void) {
+ 
+ #if VERSION >= VERSION_JP
+     sysWaitDrawSync();
++    portGxMapsChanged();
+ #endif
+ #ifdef TARGET_PC
+     portRemakeStageEnd(); /* Remake maps: the battle's stage goes, the field's room comes back */
+@@ -2336,6 +2360,11 @@ static inline BOOL mapObjIsTranslucent(u32 flags, GXColor objColor, GXColor matC
+ /** Draws every packed display list of the mesh straight from the map file. */
+ static inline void callPackedLists(MapFileMesh* mesh) {
+     int j;
++#ifdef TTYD_GX_AURORA
++    void portGxMesh(const MapFileMesh* mesh); /* (a mesh's lists as one: vita/gx/gx_mesh.c) */
++    portGxMesh(mesh);
++    return;
++#endif
+     for (j = 0; j < mesh->displayListCount; j++) {
+         GXCallDisplayList((void*)mesh->displayLists.packedLists[j].offset, mesh->displayLists.packedLists[j].size);
+     }
+@@ -2752,10 +2781,10 @@ static void mapDispMapGrp(CameraId cam, MapObject* obj) {
+ static void mapDispMapObj_off(CameraId cam, MapObject* obj) {
+     u16 left, top, right, bottom;
+ 
+-    sysWaitDrawSync();
++    portBoxSync();
+     GXClearBoundingBox();
+     _mapDispMapObj(cam, obj);
+-    sysWaitDrawSync();
++    portBoxSync();
+     GXReadBoundingBox(&left, &top, &right, &bottom);
+     offscreenAddBoundingBox(obj->offscreenId, left, top, right, bottom);
+ }
+@@ -2764,10 +2793,10 @@ static void mapDispMapObj_off(CameraId cam, MapObject* obj) {
+ static void mapDispMapGrp_off(CameraId cam, MapObject* obj) {
+     u16 left, top, right, bottom;
+ 
+-    sysWaitDrawSync();
++    portBoxSync();
+     GXClearBoundingBox();
+     _mapDispMapGrp(cam, obj);
+-    sysWaitDrawSync();
++    portBoxSync();
+     GXReadBoundingBox(&left, &top, &right, &bottom);
+     offscreenAddBoundingBox(obj->offscreenId, left, top, right, bottom);
+ }
+@@ -2860,19 +2889,19 @@ static void _mapDispMapGrp_NoMaterial(CameraId cam, MapObject* obj) {
+  * draws the object untextured and stores the screen rectangle the GPU reports in obj->screenRect.
+  */
+ static void mapDispMapObj_bbox(CameraId cam, MapObject* obj) {
+-    sysWaitDrawSync();
++    portBoxSync();
+     GXClearBoundingBox();
+     _mapDispMapObj_NoMaterial(cam, obj);
+-    sysWaitDrawSync();
++    portBoxSync();
+     GXReadBoundingBox(&obj->screenRect[0], &obj->screenRect[1], &obj->screenRect[2], &obj->screenRect[3]);
+ }
+ 
+ /** As mapDispMapObj_bbox for a whole group. */
+ static void mapDispMapGrp_bbox(CameraId cam, MapObject* obj) {
+-    sysWaitDrawSync();
++    portBoxSync();
+     GXClearBoundingBox();
+     _mapDispMapGrp_NoMaterial(cam, obj);
+-    sysWaitDrawSync();
++    portBoxSync();
+     GXReadBoundingBox(&obj->screenRect[0], &obj->screenRect[1], &obj->screenRect[2], &obj->screenRect[3]);
+ }
+ 
+@@ -3063,7 +3092,7 @@ void mapDisp(void) {
+ #ifdef TARGET_PC
+     portRemakeMapDisp(); /* Remake maps: the remake room, when it stands in for this one */
+ #endif
+-#if defined(TARGET_PC) && defined(TTYD_BACKEND_AURORA)
++#if defined(TARGET_PC) && (defined(TTYD_BACKEND_AURORA) || defined(TTYD_GX_AURORA))
+     portWideMapDrawn(); /* widescreen: the bars per camera angle (port/src/aurora/widescreen_aurora.c) */
+ #endif
+ }
+@@ -4412,6 +4441,10 @@ static void mapSetPolygon(MapObject* obj, MapFileMesh* mesh) {
+             GXSetVtxAttrFmt(GX_VTXFMT0, GX_VA_TEX0 + i, GX_TEX_ST, GX_S16, (u8)wp->entries[obj->groupIndex].vcdTable->texFrac[i]);
+             GXSetArray(GX_VA_TEX0 + i, mesh->vcdTable->texCoords[i]->data, 4);
+         }
++#ifdef TTYD_GX_AURORA
++        portGxMesh(mesh);
++        return;
++#endif
+         for (i = 0; i < mesh->displayListCount; i++) {
+             GXCallDisplayList((void*)mesh->displayLists.packedLists[i].offset, mesh->displayLists.packedLists[i].size);
+         }
+diff --git a/src/driver/mobjdrv.c b/src/driver/mobjdrv.c
+index 4b121a9f..5244c675 100644
+--- a/src/driver/mobjdrv.c
++++ b/src/driver/mobjdrv.c
+@@ -432,7 +432,7 @@ static void mobjDisp_OffscreenXLU(CameraId camId, void* param) {
+     MapObjectEntry* entry = param; // cast to correct type
+     u16 left, top, right, bottom;
+ 
+-    sysWaitDrawSync();
++    portBoxSync();
+     GXClearBoundingBox();
+     if (entry->flags & MOBJ_FLAG_PAPER_TEX) {
+         animSetPaperTexMtx(entry->paperTexMtx, NULL, NULL);
+@@ -448,7 +448,7 @@ static void mobjDisp_OffscreenXLU(CameraId camId, void* param) {
+         animSetPaperTexMtx(NULL, NULL, NULL);
+         animSetPaperTexObj(NULL, NULL, NULL, NULL, NULL, NULL, 1, 1);
+     }
+-    sysWaitDrawSync();
++    portBoxSync();
+     GXReadBoundingBox(&left, &top, &right, &bottom);
+     offscreenAddBoundingBox(entry->offscreenId, left, top, right, bottom);
+ }
+diff --git a/src/driver/npcdrv.c b/src/driver/npcdrv.c
+index 92a614e7..0708eae8 100644
+--- a/src/driver/npcdrv.c
++++ b/src/driver/npcdrv.c
+@@ -546,7 +546,7 @@ static void npcDisp_offscreen_xlu(CameraId camId, void* param) {
+     Mtx mtx;
+     f32 rotY;
+ 
+-    sysWaitDrawSync();
++    portBoxSync();
+     GXClearBoundingBox();
+     rotY = reviseAngle(-entry->direction);
+     mtx_setup(entry, mtx, -1);
+@@ -559,7 +559,7 @@ static void npcDisp_offscreen_xlu(CameraId camId, void* param) {
+     animPoseDrawMtx(entry->poseId, mtx, 1, rotY, 2.0f);
+     animPoseDrawMtx(entry->poseId, mtx, 2, rotY, 2.0f);
+     animPoseDrawMtx(entry->poseId, mtx, 3, rotY, 2.0f);
+-    sysWaitDrawSync();
++    portBoxSync();
+     GXReadBoundingBox(&left, &top, &right, &bottom);
+     offscreenAddBoundingBox(entry->offscreenId, left, top, right, bottom);
+ }
+@@ -575,7 +575,7 @@ static void npcDisp_offscreen(CameraId camId, void* param) {
+     Mtx mtx;
+     f32 rotY;
+ 
+-    sysWaitDrawSync();
++    portBoxSync();
+     GXClearBoundingBox();
+     rotY = reviseAngle(-entry->direction);
+     mtx_setup(entry, mtx, -1);
+@@ -602,7 +602,7 @@ static void npcDisp_offscreen(CameraId camId, void* param) {
+             animPoseDrawMtx(entry->poseId, mtx, 3, rotY, 2.0f);
+             break;
+     }
+-    sysWaitDrawSync();
++    portBoxSync();
+     GXReadBoundingBox(&left, &top, &right, &bottom);
+     offscreenAddBoundingBox(entry->offscreenId, left, top, right, bottom);
+ }
+diff --git a/src/driver/shadowdrv.c b/src/driver/shadowdrv.c
+index 311b5583..7471ae63 100644
+--- a/src/driver/shadowdrv.c
++++ b/src/driver/shadowdrv.c
+@@ -1210,7 +1210,7 @@ static void shadowCharShadowDisp_Polygon(CameraId cameraId, void* param) {
+             continue;
+ #endif
+         if (cameraId == CAMERA_OFFSCREEN2) {
+-            sysWaitDrawSync();
++            portBoxSync();
+             GXClearBoundingBox();
+         }
+         PSMTXConcat(view, entry->mtx, m);
+@@ -1223,7 +1223,7 @@ static void shadowCharShadowDisp_Polygon(CameraId cameraId, void* param) {
+         GXPosition1x8(4);
+         GXPosition1x8(5);
+         if (cameraId == CAMERA_OFFSCREEN2) {
+-            sysWaitDrawSync();
++            portBoxSync();
+             GXReadBoundingBox(&left, &top, &right, &bottom);
+             offscreenAddBoundingBox(entry->offscreenId, left, top, right, bottom);
+         }
+@@ -1289,7 +1289,7 @@ static void shadowCharShadowDisp_Texture(CameraId cameraId, void* param) {
+             continue;
+ #endif
+         if (cameraId == CAMERA_OFFSCREEN2) {
+-            sysWaitDrawSync();
++            portBoxSync();
+             GXClearBoundingBox();
+         }
+         PSMTXConcat(view, entry->mtx, m);
+@@ -1304,7 +1304,7 @@ static void shadowCharShadowDisp_Texture(CameraId cameraId, void* param) {
+         GXPosition3f32(-size / 2.0f, 0.0f, -size / 2.0f);
+         GXTexCoord2f32(0.0f, 1.0f);
+         if (cameraId == CAMERA_OFFSCREEN2) {
+-            sysWaitDrawSync();
++            portBoxSync();
+             GXReadBoundingBox(&left, &top, &right, &bottom);
+             offscreenAddBoundingBox(entry->offscreenId, left, top, right, bottom);
+         }
+@@ -1414,7 +1414,7 @@ static void cylinderShadowDraw(CameraId cameraId, void* param) {
+             continue;
+ #endif
+         if (cameraId == CAMERA_OFFSCREEN2) {
+-            sysWaitDrawSync();
++            portBoxSync();
+             GXClearBoundingBox();
+         }
+         PSMTXConcat(view, entry->mtx, m);
+@@ -1445,7 +1445,7 @@ static void cylinderShadowDraw(CameraId cameraId, void* param) {
+         shadowSetMat();
+         shadowDrawVolume(entry);
+         if (cameraId == CAMERA_OFFSCREEN2) {
+-            sysWaitDrawSync();
++            portBoxSync();
+             GXReadBoundingBox(&left, &top, &right, &bottom);
+             offscreenAddBoundingBox(entry->offscreenId, left, top, right, bottom);
+         }
 diff --git a/src/driver/windowdrv.c b/src/driver/windowdrv.c
 index 7f71fa66..29e93c82 100644
 --- a/src/driver/windowdrv.c
@@ -795,3 +1446,30 @@ index 3f4cc9f7..0ac862f3 100644
  
  /**
   * PAL only: assertion failure with a printf-style message;
+diff --git a/src/window/win_root.c b/src/window/win_root.c
+index bce125f5..06cb910b 100644
+--- a/src/window/win_root.c
++++ b/src/window/win_root.c
+@@ -345,8 +345,13 @@ int portMenu3ModesTabShown(void) {
+ }
+ #define WIN_ROOT_TABS 9
+ #define WIN_ROOT_TAB_LAST 7
++#ifdef TTYD_GX_AURORA /* (the game's own tabs, where the game has them) */
++#define WIN_ROOT_TAB_X(w, i) ((i) * 105 - 205)
++#define WIN_ROOT_HELP_X(w) ((w)->tabSel * 105 - 270)
++#else
+ #define WIN_ROOT_TAB_X(w, i) portPauseRowTabX((w), (i))
+ #define WIN_ROOT_HELP_X(w) (WIN_ROOT_TAB_X(w, (w)->tabSel) - winRootHandGap(w))
++#endif
+ #else
+ #define WIN_ROOT_TABS 5
+ #define WIN_ROOT_TAB_LAST 4
+@@ -891,7 +896,7 @@ s32 PORT_HOOKABLE(winRootMain)(WindowWork* w) {
+             if (portPauseQuitShown()) {
+                 WIN_ROOT_ADD_TAB(PORT_PAUSE_QUIT_TAB);
+             }
+-#elif defined(WIN_ROOT_PC_TABS_ONLY)
++#elif defined(WIN_ROOT_PC_TABS_ONLY) && !defined(TTYD_GX_AURORA)
+             WIN_ROOT_ADD_TAB(PORT_PAUSE_MODES_TAB);
+             WIN_ROOT_ADD_TAB(PORT_PAUSE_ONLINE_TAB);
+             WIN_ROOT_ADD_TAB(PORT_PAUSE_SETTINGS_TAB);

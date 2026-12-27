@@ -4,16 +4,18 @@ A native port, in its first steps, of the GameCube game to the PS Vita. It build
 [Paper Cut](https://github.com/LLCOOLT/paper-cut), the PC port of the game's
 [decompilation](https://github.com/LLCOOLT/ttyd). There is no emulator.
 
-> **Not playable yet.** The game runs at full speed on a console without a picture; the build that draws it is
-> being tested. There is no sound and nothing is saved.
+> **Early.** The game runs, is drawn and saves on a console, too slowly in the busier rooms; sound, widescreen and
+> a much faster way to draw the rooms are being tested.
 > **No game data is included**: it reads your own disc.
 
 | | |
 | --- | --- |
 | The game's code on the Vita | runs on a console at 60 frames a second (nothing drawn) |
 | Disc image | European (`G8MP01`), as `.ciso`, `.iso` or `.gcm`. The other two build, untested |
-| Picture | the GXM renderer of [tww-vita](https://github.com/JackRuss9/tww-vita): right on a PC, not seen on a console yet |
-| Sound, saves, settings | later |
+| Picture | the GXM renderer of [tww-vita](https://github.com/JackRuss9/tww-vita) |
+| Saves | the game's own memory card |
+| Sound | being tested |
+| Settings | `ux0:data/ttyd/env.txt`, made at the first start |
 
 ## Building
 

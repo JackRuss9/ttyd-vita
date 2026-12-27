@@ -12,18 +12,6 @@ void GXSetDrawSync(u16 token) {
 }
 u16 GXReadDrawSync(void) { return sToken; }
 
-/* The box of what was drawn since the clear: not measured yet, the whole scissor (never too small).
- * vita/gx: Aurora's own GXReadBoundingBox has another order of arguments, see gx_glue_names.h. */
-void portGXClearBoundingBox(void) {}
-void portGXReadBoundingBox(u16* left, u16* top, u16* right, u16* bottom) {
-    u32 x, y, w, h;
-    GXGetScissor(&x, &y, &w, &h);
-    *left = (u16)x;
-    *top = (u16)y;
-    *right = (u16)(x + (w ? w - 1 : 0));
-    *bottom = (u16)(y + (h ? h - 1 : 0));
-}
-
 void GXPeekARGB(u16 x, u16 y, u32* color) { /* (the splash of a paper wave: how bright the picture is there) */
     (void)x, (void)y;
     *color = 0xFFFFFFFFu;
@@ -68,3 +56,7 @@ void __GXSetIndirectMask(u32 mask) { (void)mask; }
 void GXInitTexPreLoadRegion(GXTexRegion* r, u32 a, u32 b, u32 c, u32 d) { (void)r, (void)a, (void)b, (void)c, (void)d; }
 void GXPreLoadEntireTexture(GXTexObj* o, GXTexRegion* r) { (void)o, (void)r; }
 void GXLoadTexObjPreLoaded(GXTexObj* o, GXTexRegion* r, GXTexMapID id) { (void)r; GXLoadTexObj(o, id); }
+
+/* what widescreen_aurora.c asks of parts of Aurora's build that are not here */
+int portTheatreFrameMattes(const float in[2], const float out[2], const int on[2]) { (void)in, (void)out, (void)on; return 0; }
+int portMarioHouseInside(void) { return 0; }

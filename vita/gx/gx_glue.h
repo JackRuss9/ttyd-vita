@@ -8,6 +8,7 @@ int portGxStart(int argc, char** argv); /* before the game's first GX call; 0 wh
 void portGxFrameEnd(void);              /* the frame drawn so far is shown */
 void portGxFrameBegin(void);            /* the next one can be drawn */
 void portGxCopyNow(void);
+void portGxForgetTextures(void);         /* those of maps gone are not kept */
 void portGxDrain(void);                 /* everything sent to GX so far has read the memory it needs */
 void portGxVIConfigure(const void* renderMode);
 void portGxAliasCopy(const void* src, const void* dest);
