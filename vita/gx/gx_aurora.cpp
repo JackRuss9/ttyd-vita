@@ -23,6 +23,7 @@ void alias_copy_texture(const void* src, const void* dest) noexcept;
 void forget_static_textures() noexcept;
 namespace fifo {
 void drain();
+void wait_ended_frames();
 unsigned long long worker_busy_us();
 void enqueue_task_fn(std::function<void()>* task);
 } // namespace fifo
@@ -68,6 +69,8 @@ static void fatal(const char* what) {
 extern "C" unsigned aurora_ttyd_counts[8]; // draws, vertices, copies, their pixels, waits (the renderer's and portGxDrain's)
 extern "C" void aurora_VILockAspectRatio(int width, int height);
 extern "C" void portGxForgetTextures(void);
+static bool sParallel;
+extern "C" void portGxSettle(void);
 static bool sStarted, sInFrame;
 static unsigned sFrames;
 static volatile unsigned sEndUs, sWaitUs; // drawing at the frame's end, and waiting for the graphics chip
@@ -135,7 +138,9 @@ extern "C" int portGxStart(int argc, char** argv) {
     const bool threads = getenv("TTYD_NO_THREADS") == nullptr;
     const char* fps = getenv("TTYD_SHOW_FPS");
     aurora_vita_show_fps = fps != nullptr && fps[0] == '1';
-    aurora_vita_set_gx_thread(threads ? 1 : 0); // (1: this game reuses what it drew with as soon as the frame is over)
+    // 2: the frame's commands may still be being read while the next one's are given (portGxSettle).
+    sParallel = threads && getenv("TTYD_NO_PARALLEL") == nullptr;
+    aurora_vita_set_gx_thread(!threads ? 0 : sParallel ? 2 : 1);
     aurora_vita_set_render_thread(threads);
     aurora_vita_set_async_offscreen(1);
     aurora_vita_set_publish_batch(16 * 1024);
@@ -170,6 +175,7 @@ extern "C" void portGxFrameEnd(void) {
         return;
     sInFrame = false;
     ++sFrames;
+    portGxSettle(); // (nothing to wait for by now: the place the commands were in is used again)
 #ifdef __vita__
     if (sFrames == 300)
         aurora_vita_request_title_probe(); // (the log says how much of the screen is not black, three times)
@@ -261,6 +267,16 @@ extern "C" AuroraWindowSize aurora_get_window_size(void) {
     s.height = s.fb_height = s.native_fb_height = 544;
     s.scale = 1.0f;
     return s;
+}
+
+/* The game's own order: draw frame N, run the logic, wait for the graphics chip (GXDrawDone), draw N + 1. The chip reads
+ * the models' arrays and the textures from the game's memory, so the logic already leaves alone what is being drawn. The
+ * wait moves to after the drawing of N + 1, before its logic: until then only the drawing writes, and what it writes for
+ * the chip goes in memory of its own (animdrv.c's scratch) or waits with sysWaitDrawSync. */
+extern "C" int portGxParallel(void) { return sParallel; }
+extern "C" void portGxSettle(void) {
+    if (sStarted && sParallel)
+        aurora::gx::fifo::wait_ended_frames();
 }
 
 extern "C" void portGxDrain(void) {

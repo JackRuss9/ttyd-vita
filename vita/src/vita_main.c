@@ -159,6 +159,7 @@ void portVitaTimes(unsigned frames); /* vita_times.c */
 void portVitaMenuStart(void); /* vita_menu.c */
 int portVitaMenuPad(unsigned buttons);
 
+unsigned portDrawnCount(void); /* undrawn_pc.c */
 static int statusThread(SceSize size, void* arg) {
     static const char* const seqs[] = {"logo", "title", "game", "map change", "battle", "game over", "load"};
     unsigned last = 0, tick = 0, shown = 0;
@@ -168,14 +169,20 @@ static int statusThread(SceSize size, void* arg) {
         const struct mallinfo mi = mallinfo();
         const unsigned now = sFrames, n = now - last, busy = sBusyUs, worst = sWorstUs;
         const int seq = now != 0 ? seqGetSeq() : -1;
-        unsigned gxEnd = 0, gxWait = 0;
+        unsigned gxEnd = 0, gxWait = 0, drawn;
         portGxTimes(&gxEnd, &gxWait);
         sBusyUs = 0;
         sWorstUs = 0;
         last = now;
+        {
+            static unsigned lastDrawn;
+            const unsigned d = portDrawnCount();
+            drawn = d - lastDrawn;
+            lastDrawn = d;
+        }
         if (!sPicture) {
             line(1, 0xff60d0ffu, " Paper Mario: The Thousand-Year Door for the PS Vita");
-            line(2, 0xffb0b0b0u, " Test 7: starting (the first picture can take a while). Log: " DATA "/ttyd.log");
+            line(2, 0xffb0b0b0u, " Test 8: starting (the first picture can take a while). Log: " DATA "/ttyd.log");
             line(4, 0xffffffffu, " State: %s", sStage);
             line(5, 0xffffffffu, " Game frames: %u (%u in the last second)", now, n);
             line(6, 0xffffffffu, " Processor time per game frame: %u.%02u ms, the longest %u.%02u ms", n ? busy / n / 1000 : 0,
@@ -196,7 +203,7 @@ static int statusThread(SceSize size, void* arg) {
             printf("[vita] %s; sound %u us a second, late %u, loudest %u\n", report, make / 5, late, portVitaAudioPeak());
             portVitaTimes(shown);
             shown = 0;
-            printf("[vita] frame %u, %u a second, %u us of processor per frame, longest %u us (end of the drawing %u, wait for the GPU %u), sequence %d, heap %u KB\n", now, n,
+            printf("[vita] frame %u, %u a second (%u shown), %u us of processor per frame, longest %u us (end of the drawing %u, wait for the GPU %u), sequence %d, heap %u KB\n", now, n, drawn,
                    n ? busy / n : 0, worst, n ? gxEnd / n : 0, n ? gxWait / n : 0, seq, (unsigned)mi.uordblks / 1024);
             fflush(stdout);
         }
@@ -374,7 +381,7 @@ int main(void) {
     scePowerSetGpuXbarClockFrequency(166);
     sceCtrlSetSamplingMode(SCE_CTRL_MODE_ANALOG_WIDE);
     screenInit();
-    printf("[vita] Paper Mario TTYD for the PS Vita, test 7 (%s), main at %p\n", PORT_GAME_ID, (void*)main);
+    printf("[vita] Paper Mario TTYD for the PS Vita, test 8 (%s), main at %p\n", PORT_GAME_ID, (void*)main);
     t = sceKernelCreateThread("ttyd_status", statusThread, 0x10000100 + 10, 0x10000, 0, SCE_KERNEL_CPU_MASK_USER_2, NULL);
     if (t >= 0) {
         sceKernelStartThread(t, 0, NULL);

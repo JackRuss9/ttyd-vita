@@ -24,7 +24,7 @@ extern int gPortTextSpeed;
 int portFoeHpTest(int hp);
 
 int gVitaTrim = 1;      /* gx_aurora.cpp */
-int gVitaFrameSkip = 1; /* undrawn_pc.c */
+int gVitaFrameSkip = 0; /* undrawn_pc.c */
 int gVitaExpTimes = 1;  /* gameplus2_pc.c */
 int aurora_vita_shaders_waiting(void);
 
@@ -51,10 +51,10 @@ static const int kRun[] = {100, 125, 150};
 #define NUM(a) (int)(sizeof(a) / sizeof((a)[0]))
 
 enum { S_AUTOSAVE, S_FRAMESKIP, S_MUSIC, S_SCREEN, S_FPS, S_NOTICE, S_SKIP, S_SOUNDS, S_TEXT, S_BASIC,
-       A_TEXTURES = S_BASIC, A_MESHES, A_SOUND, A_TRIM, A_THREADS, S_COUNT };
+       A_TEXTURES = S_BASIC, A_MESHES, A_PARALLEL, A_SOUND, A_TRIM, A_THREADS, S_COUNT };
 static Item sSettings[S_COUNT] = {
     {"autosave", "AUTOSAVE", kSteps, kSave, 5, 0},
-    {"frame_skip", "FRAME SKIP (GAME SPEED)", kSteps, kSkip, 3, 1},
+    {"frame_skip", "FRAME SKIP (GAME SPEED)", kSteps, kSkip, 3, 0},
     {"music_volume", "MUSIC VOLUME", kPercent, NULL, 11, 100},
     {"widescreen", "SCREEN (NEXT START)", kOff, kScreen, 2, 1},
     {"show_fps", "SHOW FPS", ONOFF, 0},
@@ -65,6 +65,7 @@ static Item sSettings[S_COUNT] = {
     /* advanced */
     {"fast_textures", "FAST TEXTURES (NEXT START)", ONOFF, 1},
     {"map_meshes", "MAP MESHES IN GPU MEMORY (NEXT START)", ONOFF, 1},
+    {"parallel_drawing", "PARALLEL DRAWING (NEXT START)", ONOFF, 1},
     {"sound", "SOUND (NEXT START)", ONOFF, 1},
     {"texture_cleaning", "TEXTURE CLEANING", ONOFF, 1},
     {"threads", "THREE CORES (NEXT START)", ONOFF, 1},
@@ -448,12 +449,16 @@ void portVitaMenuStart(void) {
     if (!sSettings[A_MESHES].value) {
         setenv("TTYD_NO_MESHES", "1", 1);
     }
+    if (!sSettings[A_PARALLEL].value) {
+        setenv("TTYD_NO_PARALLEL", "1", 1);
+    }
     if (!sSettings[A_SOUND].value) {
         setenv("TTYD_NO_SOUND", "1", 1);
     }
     if (!sSettings[A_THREADS].value) {
         setenv("TTYD_NO_THREADS", "1", 1);
     }
+    setenv("TTYD_SET_discover_notices", "0", 0); /* (cards on Paper Cut's own menus, which this port does not have) */
     printf("[menu] settings:");
     {
         int i;

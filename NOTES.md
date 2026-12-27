@@ -83,6 +83,20 @@
 - Tarjeta de capítulo: espejo en cuatro cuadros con borde sujeto (`eff_itemget.c`). Mar del título: el fondo se ensancha en 16:9.
 - Registro: muestreo de los hilos del juego y del renderizador (`vita_times.c`).
 
+## Prueba 7 en consola
+- 33 fps en el puerto (21), 60 en combate (39), 49 en casa de Mario (39), 19 en la plaza (15), 29 en gor_02 (22). FRAME SKIP enseña menos
+  fotogramas: apagado por defecto.
+- Texturas cambiadas (dígitos, bufanda de Crump, telón; y los "5" de la prueba 6): las asociaciones guardadas entre fotogramas iban por la
+  dirección de la textura, que otra hereda al borrarse.
+
+## Cambios de la prueba 8
+- Cada textura tiene su número (`TextureRef::serial`), y las asociaciones van por él.
+- El libro del principio en 16:9: la hoja que se pasa se copiaba con la escala de la cámara 3D (`portTexCopySrcGame`).
+- PARALLEL DRAWING: `set_gx_thread(2)`; la espera al fotograma anterior pasa de su final a después de dibujar el siguiente y antes de su
+  lógica (`portGxSettle`, `main.c`, `DEMOInit.c`). Lo que se escribe al dibujar: anillo de vértices de 32.768 (`animdrv.c`) y
+  `sysWaitDrawSync` en los hechizos que escriben sus vértices. Solo existe en la Vita: no se puede probar en el PC.
+- Sin los avisos de Paper Cut sobre menús que aquí no hay.
+
 ## Siguiente
-1. Con el muestreo de la prueba 7: listas de estado de los materiales ya hechas, animaciones, renderizador en paralelo (copia doble).
+1. Listas de estado de los materiales ya hechas (`marioStDisp` 14 ms en la plaza), animaciones (12 ms).
 2. Estados guardados, imágenes de LiveArea, programas USA y JPN.

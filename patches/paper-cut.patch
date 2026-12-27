@@ -443,7 +443,7 @@ index bbab6583..556dc7bd 100644
  /* The 2004 SDK's EURGB60 mode (GXFrameBuf.c); Aurora defines the others. */
  GXRenderModeObj GXEurgb60Hz480IntDf = {
 diff --git a/port/src/aurora/widescreen_aurora.c b/port/src/aurora/widescreen_aurora.c
-index d03bc0f4..b634e95a 100644
+index d03bc0f4..547af2ea 100644
 --- a/port/src/aurora/widescreen_aurora.c
 +++ b/port/src/aurora/widescreen_aurora.c
 @@ -19,7 +19,14 @@
@@ -493,6 +493,25 @@ index d03bc0f4..b634e95a 100644
              dispEntry(CAMERA_BACKGROUND, -1.0f, 3, drawVoidFill, (void*)i); /* after the map's own background (bgdrv, 0) */
              return;
          }
+@@ -685,12 +699,15 @@ float portGameEfbX(float x) {
+ void portTexCopySrcGame(u16 left, u16 top, u16 wd, u16 ht) {
+     float a, b, t;
+     int l, r;
+-    if (sScaleX == 1.0f) {
++    /* the opening storybook's pages (dmo_00): copied on the 3D camera, whose x scale is the zoom's
++     * (portWideView3DStretch), but drawn by the 2D one's squeeze. The page turned shrank, with its neighbours' edges */
++    const float scale = sView3DStretch > 0.0f && sAspect > 0.0f && sScaleX > 0.0f ? GAME_ASPECT / sAspect : sScaleX;
++    if (scale == 1.0f) {
+         GXSetTexCopySrc(left, top, wd, ht);
+         return;
+     }
+-    a = portGameEfbX((float)left);
+-    b = portGameEfbX((float)left + (float)wd);
++    a = 304.0f + ((float)left - 304.0f) * scale;
++    b = 304.0f + ((float)left + (float)wd - 304.0f) * scale;
+     if (a > b) { /* mirrored: the copy is too */
+         t = a;
+         a = b;
 diff --git a/port/src/common/discover_pc.c b/port/src/common/discover_pc.c
 index b5baccde..aa79d360 100644
 --- a/port/src/common/discover_pc.c
@@ -1160,10 +1179,57 @@ index bf2895ae..ac0fba16 100644
      do {                            \
          f32 _x = (x);               \
 diff --git a/src/driver/animdrv.c b/src/driver/animdrv.c
-index 9b1210f3..cd5b4332 100644
+index 9b1210f3..c162d83c 100644
 --- a/src/driver/animdrv.c
 +++ b/src/driver/animdrv.c
-@@ -7887,7 +7887,7 @@ static void animPaperPoseDispSub(s32 unused, AnimationPose* arg) {
+@@ -3415,6 +3415,16 @@ OSTime animTimeGetTime(BOOL globalTime) {
+     return OSTicksToMilliseconds(gp->renderTime);
+ }
+ 
++/* vertices (positions and normals) of the poses drawn by several at once, a ring written as they are drawn */
++#ifdef TTYD_GX_AURORA
++#define ANIM_FLOAT_SCRATCH 32768 /* (the renderer may be a frame behind: none of its is written over) */
++static Vec sFloatScratch[ANIM_FLOAT_SCRATCH];
++#define ANIM_SCRATCH_ALLOC(size) sFloatScratch
++#else
++#define ANIM_FLOAT_SCRATCH 1024
++#define ANIM_SCRATCH_ALLOC(size) __memAlloc(HEAP_DEFAULT, size)
++#endif
++
+ /** Allocates the 1.5 MB per-frame vertex heap on first use and rewinds it. */
+ static void initTestHeap(void) {
+     if (!wp->testHeap) { // allocate 1.5MiB test heap
+@@ -3706,13 +3716,13 @@ void animInit(void) {
+     wp->totalFiles = 64; // pool sizes: files, textures, poses
+     wp->totalTextures = 64;
+     wp->totalPoses = 256;
+-    wp->floatScratchRP = 1024;
++    wp->floatScratchRP = ANIM_FLOAT_SCRATCH;
+     wp->floatScratchWP = 0;
+     wp->files = __memAlloc(HEAP_DEFAULT, sizeof(AnimationPoseFile) * wp->totalFiles);
+     wp->textures = __memAlloc(HEAP_DEFAULT, sizeof(AnimationTextureFile) * wp->totalTextures);
+     wp->poses = __memAlloc(HEAP_DEFAULT, sizeof(AnimationPose) * wp->totalPoses);
+     wp->useFloatScratch = 0;
+-    wp->floatScratch = __memAlloc(HEAP_DEFAULT, sizeof(Vec) * wp->floatScratchRP);
++    wp->floatScratch = ANIM_SCRATCH_ALLOC(sizeof(Vec) * wp->floatScratchRP);
+ 
+     wp->texObjs[0] = NULL;
+     wp->texObjs[1] = NULL;
+@@ -3858,11 +3868,11 @@ void portAnimWorkInit(AnimationWork* w) {
+     wp->totalFiles = 64;
+     wp->totalTextures = 64;
+     wp->totalPoses = 64;
+-    wp->floatScratchRP = 1024;
++    wp->floatScratchRP = ANIM_FLOAT_SCRATCH;
+     wp->files = __memAlloc(HEAP_DEFAULT, sizeof(AnimationPoseFile) * wp->totalFiles);
+     wp->textures = __memAlloc(HEAP_DEFAULT, sizeof(AnimationTextureFile) * wp->totalTextures);
+     wp->poses = __memAlloc(HEAP_DEFAULT, sizeof(AnimationPose) * wp->totalPoses);
+-    wp->floatScratch = __memAlloc(HEAP_DEFAULT, sizeof(Vec) * wp->floatScratchRP);
++    wp->floatScratch = ANIM_SCRATCH_ALLOC(sizeof(Vec) * wp->floatScratchRP);
+     wp->paperTexMode0 = 1;
+     wp->paperTexMode1 = 1;
+     initTestHeap();
+@@ -7887,7 +7897,7 @@ static void animPaperPoseDispSub(s32 unused, AnimationPose* arg) {
  #endif
      scale *= 25.74f / (d->bboxMax.y - d->bboxMin.y);
      hh = 0.75f * DEMOGetRenderModeObj()->efbHeight;
@@ -1172,7 +1238,7 @@ index 9b1210f3..cd5b4332 100644
      GXClearBoundingBox();
      MTXTrans(m, 0.0f, 0.25f * -(f32)DEMOGetRenderModeObj()->efbHeight - d->bboxMin.y * scale, 0.0f);
      flags = pose->flags;
-@@ -7922,7 +7922,7 @@ static void animPaperPoseDispSub(s32 unused, AnimationPose* arg) {
+@@ -7922,7 +7932,7 @@ static void animPaperPoseDispSub(s32 unused, AnimationPose* arg) {
  #ifdef TARGET_PC
      pose = arg;
  #endif
@@ -1181,7 +1247,7 @@ index 9b1210f3..cd5b4332 100644
      GXReadBoundingBox(&left, &top, &right, &bottom);
  #ifdef TARGET_PC
      {
-@@ -8065,13 +8065,13 @@ int portAnimCaptureDraw(int poseId, const char* anim, f32 frame, int mirror, int
+@@ -8065,13 +8075,13 @@ int portAnimCaptureDraw(int poseId, const char* anim, f32 frame, int mirror, int
      pose->materialColor = (GXColor){0xFF, 0xFF, 0xFF, 0xFF};
      pose->materialColor2 = (GXColor){0xFF, 0xFF, 0xFF, 0xFF};
      pose->materialLightFlag = 0;
@@ -1197,7 +1263,7 @@ index 9b1210f3..cd5b4332 100644
      GXReadBoundingBox(&left, &top, &right, &bottom);
      if (portPaperBoxEnd(&l2, &t2, &r2, &b2) && left <= right) {
          left = l2, top = t2, right = r2, bottom = b2;
-@@ -8161,7 +8161,7 @@ void animPoseDisp_MakeExtTexture(const char* group, const char* anim, f32 frame,
+@@ -8161,7 +8171,7 @@ void animPoseDisp_MakeExtTexture(const char* group, const char* anim, f32 frame,
  
      hw = 0.5f * DEMOGetRenderModeObj()->fbWidth;
      hh = 0.75f * DEMOGetRenderModeObj()->efbHeight;
@@ -1206,7 +1272,7 @@ index 9b1210f3..cd5b4332 100644
      GXClearBoundingBox();
      MTXTrans(m, 0.0f, 0.25f * -(f32)DEMOGetRenderModeObj()->efbHeight, 0.0f);
      flags = pose->flags;
-@@ -8179,7 +8179,7 @@ void animPoseDisp_MakeExtTexture(const char* group, const char* anim, f32 frame,
+@@ -8179,7 +8189,7 @@ void animPoseDisp_MakeExtTexture(const char* group, const char* anim, f32 frame,
      pose->materialColor2 = col2;
      pose->flags = flags;
      pose->materialFlag = matFlag;
@@ -1820,6 +1886,23 @@ index 7f71fa66..29e93c82 100644
  	y3 = -(width - 32.0f);
  	y4 = y3 - 32.0f;
  	GXPosition3f32(0.0f, y3, 0.0f);
+diff --git a/src/effect/eff_fall.c b/src/effect/eff_fall.c
+index 70ab4590..c03d5ee7 100644
+--- a/src/effect/eff_fall.c
++++ b/src/effect/eff_fall.c
+@@ -597,6 +597,12 @@ static void effFallMain(EffectEntry* effect) {
+                         break;
+                 }
+                 e->vtx = (EffFallVtx**)smartAlloc(0x280, 3);
++#ifdef TTYD_GX_AURORA
++                {
++                    void sysWaitDrawSync(void);
++                    sysWaitDrawSync();
++                }
++#endif
+ #ifdef TARGET_PC
+                 if (!e->vtx) {
+                     break;
 diff --git a/src/effect/eff_fukidashi.c b/src/effect/eff_fukidashi.c
 index 14dd6e92..865244a9 100644
 --- a/src/effect/eff_fukidashi.c
@@ -1990,6 +2073,24 @@ index fc86b37b..b3b0fb69 100644
          }
      }
  }
+diff --git a/src/effect/n64/eff_magic_horao_n64.c b/src/effect/n64/eff_magic_horao_n64.c
+index 78b1b7b4..0fb70980 100644
+--- a/src/effect/n64/eff_magic_horao_n64.c
++++ b/src/effect/n64/eff_magic_horao_n64.c
+@@ -236,7 +236,13 @@ static void effMagicHoraoDisp(CameraId cameraId, EffectEntry* effect) {
+         }
+ #ifdef TARGET_PC
+         {
++#ifdef TTYD_GX_AURORA
++            void sysWaitDrawSync(void); /* (written here and read by the renderer: the frame before may still be) */
++#endif
+             smartEntry* e = smartAlloc(sizeof(effN64Vtx) * 32, 3);
++#ifdef TTYD_GX_AURORA
++            sysWaitDrawSync();
++#endif
+             if (!e) {
+                 return;
+             }
 diff --git a/src/effect/n64/eff_n64.c b/src/effect/n64/eff_n64.c
 index 7baa77a1..1e013f87 100644
 --- a/src/effect/n64/eff_n64.c
@@ -2030,6 +2131,60 @@ index 7baa77a1..1e013f87 100644
      GXPosition1x16(x1);
      GXColor1x16(x1);
      GXTexCoord1x16(x1);
+diff --git a/src/effect/n64/eff_opuku_wcurtain_n64.c b/src/effect/n64/eff_opuku_wcurtain_n64.c
+index 4c0c2167..6b67bcfd 100644
+--- a/src/effect/n64/eff_opuku_wcurtain_n64.c
++++ b/src/effect/n64/eff_opuku_wcurtain_n64.c
+@@ -153,7 +153,13 @@ static void effOpukuWcurtainDisp(CameraId cameraId, EffectEntry* effect) {
+     GXSetCullMode(GX_CULL_NONE);
+ #ifdef TARGET_PC
+     {
++#ifdef TTYD_GX_AURORA
++        void sysWaitDrawSync(void); /* (written here and read by the renderer: the frame before may still be) */
++#endif
+         smartEntry* e = smartAlloc(sizeof(effN64Vtx) * 48, 3);
++#ifdef TTYD_GX_AURORA
++            sysWaitDrawSync();
++#endif
+         if (!e) {
+             return;
+         }
+diff --git a/src/effect/n64/eff_opuku_wgun_n64.c b/src/effect/n64/eff_opuku_wgun_n64.c
+index b0c68d6b..743842a9 100644
+--- a/src/effect/n64/eff_opuku_wgun_n64.c
++++ b/src/effect/n64/eff_opuku_wgun_n64.c
+@@ -227,7 +227,13 @@ static void effOpukuWgunDisp(CameraId cameraId, EffectEntry* effect) {
+     GXSetCullMode(GX_CULL_NONE);
+ #ifdef TARGET_PC
+     {
++#ifdef TTYD_GX_AURORA
++        void sysWaitDrawSync(void); /* (written here and read by the renderer: the frame before may still be) */
++#endif
+         smartEntry* e = smartAlloc(sizeof(effN64Vtx) * 48, 3);
++#ifdef TTYD_GX_AURORA
++            sysWaitDrawSync();
++#endif
+         if (!e) {
+             return;
+         }
+diff --git a/src/effect/n64/eff_opuku_wprotect_n64.c b/src/effect/n64/eff_opuku_wprotect_n64.c
+index 4b13b372..eed3044b 100644
+--- a/src/effect/n64/eff_opuku_wprotect_n64.c
++++ b/src/effect/n64/eff_opuku_wprotect_n64.c
+@@ -259,7 +259,13 @@ static void effOpukuWprotectDisp(CameraId cameraId, EffectEntry* effect) {
+     PSMTXConcat(camera->view, mtx, mtx);
+ #ifdef TARGET_PC
+     {
++#ifdef TTYD_GX_AURORA
++        void sysWaitDrawSync(void); /* (written here and read by the renderer: the frame before may still be) */
++#endif
+         smartEntry* e = smartAlloc(sizeof(effN64Vtx) * 80, 3);
++#ifdef TTYD_GX_AURORA
++            sysWaitDrawSync();
++#endif
+         if (!e) {
+             return;
+         }
 diff --git a/src/error_handler.c b/src/error_handler.c
 index ecd1b6e9..280bbc66 100644
 --- a/src/error_handler.c
@@ -2056,6 +2211,36 @@ index fa8fcb87..cd352544 100644
          /* PNMTXIDX (direct u8), POS/NRM/CLR0 (u8 index), TEX0 (f32 st). */
          GXParam1u8(0); GXPosition1x8(1); GXNormal1x8(0); GXColor1x8(0);
          GXTexCoord2f32(0.0f, pwid);
+diff --git a/src/main.c b/src/main.c
+index 2e34e668..fd59da10 100644
+--- a/src/main.c
++++ b/src/main.c
+@@ -24,6 +24,12 @@ int main(void) {
+             /* battery saver: this frame runs, its cameras and draw list as ever, but
+              * nothing is drawn or shown (port/toggles.h) */
+             marioStDisp();
++#ifdef TTYD_GX_AURORA
++            {
++                void portGxSettle(void);
++                portGxSettle();
++            }
++#endif
+             marioStMain();
+             gp->deltaGame = OSGetTick() - base_tick;
+             portBatteryFrameUndrawn();
+@@ -33,6 +39,12 @@ int main(void) {
+ #endif
+         DEMOBeforeRender();
+         marioStDisp();
++#ifdef TTYD_GX_AURORA
++        {
++            void portGxSettle(void); /* the frame before is drawn: the logic may write what it read */
++            portGxSettle();
++        }
++#endif
+         marioStMain();
+         gp->deltaGame = OSGetTick() - base_tick;
+         DEMODoneRender();
 diff --git a/src/manager/fontmgr.c b/src/manager/fontmgr.c
 index f96bc942..2e6a7149 100644
 --- a/src/manager/fontmgr.c
@@ -2070,7 +2255,7 @@ index f96bc942..2e6a7149 100644
  #else
      // FAKE: vertex 2 x written as u16 (same 16 bits) so its first extsh is the vertex 3 fontPos param, not a store temp
 diff --git a/src/sdk/DEMOInit.c b/src/sdk/DEMOInit.c
-index d463c8d3..bd144bf2 100644
+index d463c8d3..e4fce379 100644
 --- a/src/sdk/DEMOInit.c
 +++ b/src/sdk/DEMOInit.c
 @@ -12,7 +12,7 @@
@@ -2082,6 +2267,35 @@ index d463c8d3..bd144bf2 100644
  extern GXRenderModeObj GXEurgb60Hz480IntDf; /* not in Aurora; see gx_compat_aurora.c */
  #endif
  #include "version.h"
+@@ -167,10 +167,12 @@ void DEMOInit(GXRenderModeObj* mode) {
+  * sets the viewport (jittered per field in field rendering) and invalidates the vertex and texture caches.
+  */
+ void DEMOBeforeRender(void) {
++#ifndef TTYD_GX_AURORA /* (a wait for the frame before: main's, later) */
+     if (GPHangWorkaround) {
+         GXSetDrawSync(sysGetToken());
+         GXClearGPMetric();
+     }
++#endif
+ 
+     if (rmode->field_rendering)
+         GXSetViewportJitter(0.0f, 0.0f, (f32)rmode->fbWidth, (f32)rmode->efbHeight, 0.0f, 1.0f, VIGetNextField());
+@@ -286,6 +288,15 @@ static void __NoHangDoneRender(void) {
+     GXSetAlphaCompare(GX_ALWAYS, 0, GX_AOP_OR, GX_ALWAYS, 0);
+     GXSetAlphaUpdate(GX_TRUE);
+     GXCopyDisp(DemoCurrentBuffer, GX_TRUE);
++#ifdef TTYD_GX_AURORA
++    {
++        int portGxParallel(void); /* (vita/gx/gx_aurora.cpp: the wait is main's, after the next frame's drawing) */
++        if (portGxParallel()) {
++            DEMOSwapBuffers();
++            return;
++        }
++    }
++#endif
+     GXSetDrawSync(token);
+     FrameCount = 0;
+ 
 diff --git a/src/system.c b/src/system.c
 index 3f4cc9f7..0ac862f3 100644
 --- a/src/system.c

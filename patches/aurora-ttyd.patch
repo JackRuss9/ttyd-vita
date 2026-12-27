@@ -208,7 +208,7 @@ index 5f26767..83e5ab1 100644
    if (aurora_vita_begin_census)
      vita_begin_note(reinterpret_cast<uintptr_t>(__builtin_return_address(0)), nVerts);
 diff --git a/aurora-main/lib/gfx/common.cpp b/aurora-main/lib/gfx/common.cpp
-index c39194b..b20d4cc 100644
+index c39194b..2cc86a9 100644
 --- a/aurora-main/lib/gfx/common.cpp
 +++ b/aurora-main/lib/gfx/common.cpp
 @@ -76,10 +76,10 @@ struct Command {
@@ -234,6 +234,15 @@ index c39194b..b20d4cc 100644
    DebugFrameData debug;
    std::vector<RenderPass> passes;
  
+@@ -2339,7 +2337,7 @@ static HashType hash_bind_group(const TextureBindGroup& group) noexcept {
+     const auto& binding = group.textures[i];
+     const auto& sampler = binding.sampler;
+     entries[i] = {
+-        .texture = reinterpret_cast<uintptr_t>(binding.ref.get()),
++        .texture = binding.ref ? uintptr_t(binding.ref->serial) : 0,
+         .wrapS = sampler.wrapS,
+         .wrapT = sampler.wrapT,
+         .minFilter = sampler.minFilter,
 diff --git a/aurora-main/lib/gfx/texture.cpp b/aurora-main/lib/gfx/texture.cpp
 index 2a1887c..056192e 100644
 --- a/aurora-main/lib/gfx/texture.cpp
@@ -297,6 +306,31 @@ index 2a1887c..056192e 100644
  }
  
  void write_texture(TextureRef& ref, ArrayRef<uint8_t> data) noexcept {
+diff --git a/aurora-main/lib/gfx/texture.hpp b/aurora-main/lib/gfx/texture.hpp
+index 1a6e56d..ec4d0d4 100644
+--- a/aurora-main/lib/gfx/texture.hpp
++++ b/aurora-main/lib/gfx/texture.hpp
+@@ -1,4 +1,6 @@
+ #pragma once
++#include <atomic>
++#include <cstdint>
+ #include <dolphin/gx.h>
+ 
+ #include <utility>
+@@ -38,6 +40,13 @@ struct TextureRef {
+   bool hasArbitraryMips = false;
+   bool isReplacement = false;
+   bool isRenderTarget = false;
++  // ttyd-vita: this texture's own number. The bindings remembered from frame to frame went by its address, which another
++  // texture gets once it is gone: digits, scarves and walls were drawn with someone else's picture.
++  uint32_t serial = next_serial();
++  static uint32_t next_serial() noexcept {
++    static std::atomic<uint32_t> last{0};
++    return last.fetch_add(1, std::memory_order_relaxed) + 1;
++  }
+   bool autoMips = false; // 02.95 AUTO MIPMAPS: a mip chain built here for a texture the game gave without one
+ 
+   TextureRef(gl::TexturePtr texture, Extent size, gl::Format format, uint32_t mipCount, u32 gxFormat)
 diff --git a/aurora-main/lib/gl/device.cpp b/aurora-main/lib/gl/device.cpp
 index a7b1a11..0ba35db 100644
 --- a/aurora-main/lib/gl/device.cpp
@@ -371,7 +405,7 @@ index c4cbc68..3903f31 100644
        mapping.stride = 4;
      else
 diff --git a/aurora-main/lib/gx/fifo.cpp b/aurora-main/lib/gx/fifo.cpp
-index 105fa1f..d630c57 100644
+index 105fa1f..1186ad6 100644
 --- a/aurora-main/lib/gx/fifo.cpp
 +++ b/aurora-main/lib/gx/fifo.cpp
 @@ -262,6 +262,7 @@ void set_threaded(bool enabled) { sThreaded = enabled; }
@@ -382,8 +416,48 @@ index 105fa1f..d630c57 100644
  
  #ifdef __vita__
  // Where the game thread waits for the worker: the call stacks of waits over
+@@ -474,6 +475,27 @@ void wait_previous_frame() {
+   try_compact();
+ }
+ 
++// ttyd-vita: the same, but not held up by what the frame being recorded has published meanwhile: the worker keeps
++// the renderer while there is any, and wait_previous_frame() waits for the renderer.
++void wait_ended_frames() {
++  if (!pipelined() || tWorker || foreign()) return;
++  publish();
++  if (sProducerOwns) {
++    sProducerOwns = false;
++    sOwner.unlock();
++  }
++  const uint32_t target = sFramesSubmitted.load();
++#ifdef __vita__
++  const uint64_t start = now_us();
++  while (int32_t(sFramesDone.load(std::memory_order_acquire) - target) < 0)
++    sceKernelDelayThread(100);
++  sProducerWaitUs.fetch_add(now_us() - start, std::memory_order_relaxed);
++#else
++  (void)target;
++#endif
++  try_compact();
++}
++
+ void init() {
+   // GXInit runs on the game thread.
+   if (!sGameKnown) {
+diff --git a/aurora-main/lib/gx/fifo.hpp b/aurora-main/lib/gx/fifo.hpp
+index f16835b..fcaed99 100644
+--- a/aurora-main/lib/gx/fifo.hpp
++++ b/aurora-main/lib/gx/fifo.hpp
+@@ -195,6 +195,7 @@ bool pipelined();
+ void frame_submitted();
+ void frame_completed();
+ void wait_previous_frame();
++void wait_ended_frames(); // ttyd-vita
+ 
+ // Internal buffer inspection
+ const uint8_t* get_buffer_data();
 diff --git a/aurora-main/lib/gx/gx.cpp b/aurora-main/lib/gx/gx.cpp
-index 57dabc5..2844e62 100644
+index 57dabc5..edede97 100644
 --- a/aurora-main/lib/gx/gx.cpp
 +++ b/aurora-main/lib/gx/gx.cpp
 @@ -385,6 +385,18 @@ static u64 digest_source_bytes(const void* data, size_t size) noexcept {
@@ -492,6 +566,15 @@ index 57dabc5..2844e62 100644
    if (exact != g_gxState.copyTextures.end() && copy_ref_matches_texobj(exact->second, obj)) {
      mark_copy_texture_sampled(obj.data, exact->second);
      return &exact->second;
+@@ -2321,7 +2382,7 @@ static TextureBindGroupCacheKey make_texture_bind_group_cache_key(const ShaderIn
+ 
+     const u32 refState = (tex.ref->isReplacement ? 1u : 0u) | (tex.ref->hasArbitraryMips ? 2u : 0u) |
+                          (tex.ref->mipCount << 8);
+-    set_texture_bind_group_cache_slot(key, i, tex.ref->texture.get(), tex.texObj.mode0,
++    set_texture_bind_group_cache_slot(key, i, reinterpret_cast<const void*>(uintptr_t(tex.ref->serial)), tex.texObj.mode0,
+                                       tex.texObj.mode1, refState);
+   }
+ 
 diff --git a/aurora-main/lib/gx/gx.hpp b/aurora-main/lib/gx/gx.hpp
 index 0f9e63d..ddd93a5 100644
 --- a/aurora-main/lib/gx/gx.hpp
