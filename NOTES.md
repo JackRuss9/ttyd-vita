@@ -109,6 +109,14 @@
 - El PC dibuja también por el camino nativo (`TTYD_PC_N2D` en `b-gl-compat.h`, `draw_native_2d` en gl.cpp): misma imagen que por GX salvo
   píxeles sueltos de borde en 7 mapas, un combate y la multitud de X-Nauts. Con MATERIAL REUSE, idéntica en 5 mapas.
 
+## Cambios de la prueba 10
+- Colisiones (`hitdrv.c`): 130 rayos por fotograma contra 155 superficies y 4.600 triángulos en gor_02. Las esferas de las superficies van
+  juntas en una tabla y se miran de cuatro en cuatro (NEON), y las de los triángulos de cada superficie igual. Comparado con el código
+  original en más de 200.000 rayos de 7 mapas: mismos resultados bit a bit. Un tercio de las muestras de procesador (ARM en qemu).
+  FAST COLLISIONS.
+- Al arrancar ya no se fabrican los modelos de "Play as", los compañeros de Luigi ni los trajes de Paper Cut: aquí no hay menú que los use.
+- Prueba 7, registro: la espera a la gráfica es de 0,3-0,5 ms en todas las zonas; el hilo del renderizador, de 5 a 31 ms.
+
 ## Siguiente
-1. Ver en consola lo que ganan las pruebas 8 y 9; después, lo que quede de `marioStDisp` y `animPoseDrawMtx`.
+1. Ver en consola lo que ganan las pruebas 8 y 10; después, lo que quede de `marioStDisp` y `animPoseDrawMtx`.
 2. Estados guardados, imágenes de LiveArea, programas USA y JPN.

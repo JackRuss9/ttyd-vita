@@ -836,6 +836,54 @@ index 3d8fccfd..576297fe 100644
 +    *le = k->le;
 +    return k->found;
 +}
+diff --git a/port/src/common/ledge_drops_pc.c b/port/src/common/ledge_drops_pc.c
+index 43e1b152..247c0720 100644
+--- a/port/src/common/ledge_drops_pc.c
++++ b/port/src/common/ledge_drops_pc.c
+@@ -170,7 +170,9 @@ static s32 put(Kept* k, HitVector* v, s32 n) {
+     return n + 1;
+ }
+ 
++void portHitVectorsChanged(HitEntry* hit); /* driver/hitdrv.c: its rays keep something of the triangles */
+ static void done(Kept* k, s32 n) {
++    portHitVectorsChanged(k->hit);
+     k->hit->vectorCount = (s16)n;
+     k->newCount = (s16)n;
+     memcpy(k->lowered, k->vectors, sizeof(HitVector) * (size_t)n);
+@@ -337,6 +339,7 @@ static void putBack(void) {
+         Kept* k = &sKept[i];
+         memcpy(k->vectors, k->saved, sizeof(HitVector) * (size_t)k->count);
+         k->hit->vectorCount = k->count;
++        portHitVectorsChanged(k->hit);
+         printf("[ledge drops] %s: %s put back\n", sMap,
+                k->hit->joint != NULL && k->hit->joint->name != NULL ? k->hit->joint->name : "?");
+     }
+diff --git a/port/src/common/luigi_model_pc.c b/port/src/common/luigi_model_pc.c
+index 476366c1..9051b528 100644
+--- a/port/src/common/luigi_model_pc.c
++++ b/port/src/common/luigi_model_pc.c
+@@ -1087,11 +1087,21 @@ void portLuigiModelInit(void) {
+     size_t k, made = 0;
+ 
+     sDiscReady = 1;
++#ifdef TTYD_GX_AURORA
++    if (getenv("TTYD_EXTRA_MODELS") != NULL)
++#endif
+     (void)portLuigiFriendsFit(); /* (merged only once Luigi's partners is on: portLuigiFriendsModels) */
+ 
+     for (k = 0; k < sizeof(kPacks) / sizeof(kPacks[0]); k++) {
+         portPlayAsSetModelReady(kPacks[k].chr, kPacks[k].back, 0);
+     }
++#ifdef TTYD_GX_AURORA
++    /* ttyd-vita: no menu there asks for them (Play as, Luigi's partners, costumes), and making them took a good part of the
++     * start and stayed in memory: $TTYD_EXTRA_MODELS */
++    if (getenv("TTYD_EXTRA_MODELS") == NULL) {
++        return;
++    }
++#endif
+     costumeBackMake();
+     /* $TTYD_LUIGI_DISC: the disc's models as they are (side-by-side checks) */
+     if (getenv("TTYD_LUIGI_DISC") != NULL) {
 diff --git a/port/src/common/pm64_models_pc.c b/port/src/common/pm64_models_pc.c
 index 0a176be2..a57e9947 100644
 --- a/port/src/common/pm64_models_pc.c
@@ -1743,10 +1791,10 @@ index c8c2d5a4..c301024a 100644
       * end short of them wider than that (21:9 and on): moved out from the middle with the frame's width past
       * 16:9, so they keep reaching the edges */
 diff --git a/src/driver/hitdrv.c b/src/driver/hitdrv.c
-index 3e74127c..fec4587b 100644
+index 3e74127c..f0ef4923 100644
 --- a/src/driver/hitdrv.c
 +++ b/src/driver/hitdrv.c
-@@ -28,6 +28,22 @@
+@@ -28,6 +28,252 @@
  #endif
  
  // prototypes for asm stopgap forward references
@@ -1762,6 +1810,236 @@ index 3e74127c..fec4587b 100644
 +    return r < 0.0f || x * x + y * y + z * z > r * r;
 +}
 +#define OUT_OF_REACH(end, hit, reach) outOfReach(end, hit, reach)
++#if VERSION >= VERSION_JP
++/* The active list's bounding spheres side by side, four to a step: a room's hundreds of surfaces are apart in memory, and
++ * each ray went through all of them. Made again (before the next ray) when the list or a surface's place changes. */
++#include <stdlib.h>
++#if defined(__ARM_NEON)
++#include <arm_neon.h>
++#endif
++extern HitEntry* hitActiveListTop;
++typedef struct {
++    f32 x[4], y[4], z[4], r[4];
++} HitBalls;
++static HitBalls* sBalls;
++static HitEntry** sBallOf;
++static s32 sBallCount, sBallRoom;
++static int sBallsOld = 1, sBallsOn = -1;
++void portHitBallsChanged(void) { sBallsOld = 1; }
++static BOOL ballsReady(void) { /* FALSE: go by the list ($TTYD_NO_HIT_TABLE, or no memory) */
++    HitEntry* e;
++    s32 n = 0;
++    if (sBallsOn < 0) {
++        sBallsOn = getenv("TTYD_NO_HIT_TABLE") == NULL;
++    }
++    if (!sBallsOn) {
++        return FALSE;
++    }
++    if (!sBallsOld) {
++        return TRUE;
++    }
++    for (e = hitActiveListTop; e != NULL; e = e->nextActive, n++) {
++        if (n == sBallRoom) {
++            const s32 room = sBallRoom != 0 ? sBallRoom * 2 : 512;
++            HitBalls* b = realloc(sBalls, sizeof(*b) * (size_t)(room / 4));
++            HitEntry** o;
++            if (b == NULL) {
++                return FALSE;
++            }
++            sBalls = b;
++            o = realloc(sBallOf, sizeof(*o) * (size_t)room);
++            if (o == NULL) {
++                return FALSE;
++            }
++            sBallOf = o;
++            sBallRoom = room;
++        }
++        sBalls[n / 4].x[n % 4] = e->centerWorld.x;
++        sBalls[n / 4].y[n % 4] = e->centerWorld.y;
++        sBalls[n / 4].z[n % 4] = e->centerWorld.z;
++        sBalls[n / 4].r[n % 4] = e->radius;
++        sBallOf[n] = e;
++    }
++    sBallCount = n;
++    for (; n % 4 != 0; n++) { /* (the last step's empty places: never in reach) */
++        sBalls[n / 4].x[n % 4] = sBalls[n / 4].y[n % 4] = sBalls[n / 4].z[n % 4] = 0.0f;
++        sBalls[n / 4].r[n % 4] = -1.0e30f;
++    }
++    sBallsOld = 0;
++    return TRUE;
++}
++typedef struct {
++    Vec end;
++    f32 reach;
++    s32 at;   /* the step to look at next */
++    u32 mask; /* the surfaces in reach left of the last one */
++    HitEntry* entry;
++    BOOL table;
++    s32 ball;      /* the last surface's place in the table */
++    /* its triangles, by their own spheres (a large floor has hundreds and a ray is short): */
++    const HitBalls* tris; /* NULL: each of them */
++    f32 triReach;
++    u32 triMask;
++} HitWalk;
++static u32 ballsInReach(const HitBalls* b, const HitWalk* w) {
++#if defined(__ARM_NEON)
++    const float32x4_t x = vsubq_f32(vdupq_n_f32(w->end.x), vld1q_f32(b->x)), y = vsubq_f32(vdupq_n_f32(w->end.y), vld1q_f32(b->y)),
++                      z = vsubq_f32(vdupq_n_f32(w->end.z), vld1q_f32(b->z)), r = vaddq_f32(vdupq_n_f32(w->reach), vld1q_f32(b->r));
++    const float32x4_t d = vmlaq_f32(vmlaq_f32(vmulq_f32(x, x), y, y), z, z);
++    const uint32x4_t out = vorrq_u32(vcltq_f32(r, vdupq_n_f32(0.0f)), vcgtq_f32(d, vmulq_f32(r, r)));
++    static const uint32_t kBit[4] = {1, 2, 4, 8};
++    const uint32x4_t in = vbicq_u32(vld1q_u32(kBit), out);
++    const uint32x2_t h = vorr_u32(vget_low_u32(in), vget_high_u32(in));
++    return vget_lane_u32(h, 0) | vget_lane_u32(h, 1);
++#else
++    u32 m = 0;
++    int i;
++    for (i = 0; i < 4; i++) {
++        const f32 x = w->end.x - b->x[i], y = w->end.y - b->y[i], z = w->end.z - b->z[i], r = w->reach + b->r[i];
++        if (!(r < 0.0f || x * x + y * y + z * z > r * r)) {
++            m |= 1u << i;
++        }
++    }
++    return m;
++#endif
++}
++/* the next surface whose sphere is in reach, in the list's order; NULL: no more */
++static HitEntry* walkNext(HitWalk* w) {
++    if (!w->table) {
++        while (w->entry != NULL) {
++            HitEntry* e = w->entry;
++            w->entry = e->nextActive;
++            if (!outOfReach(&w->end, e, w->reach)) {
++                return e;
++            }
++        }
++        return NULL;
++    }
++    while (w->mask == 0) {
++        if (w->at * 4 >= sBallCount) {
++            return NULL;
++        }
++        w->mask = ballsInReach(&sBalls[w->at], w);
++        w->at++;
++    }
++    {
++        const int bit = __builtin_ctz(w->mask);
++        w->mask &= w->mask - 1;
++        w->ball = (w->at - 1) * 4 + bit;
++        return sBallOf[w->ball];
++    }
++}
++
++/* The triangles' spheres of the surfaces asked for, kept while nothing moves them (HIT_TRI_AGE changes with them). */
++#define HIT_TRI_AGE(hit) (*(u32*)&(hit)->pad_B4[0])
++enum { TRI_STEPS = 6144, TRI_LEAST = 6 };
++typedef struct {
++    const HitEntry* entry;
++    const HitVector* vectors;
++    u32 age;
++    s32 start, count;
++} HitTriSlot;
++static HitBalls* sTris;
++static HitTriSlot* sTriSlot;
++static s32 sTriRoom, sTriTop;
++static u32 sTriAge;
++void portHitVectorsChanged(HitEntry* hit) {
++    HIT_TRI_AGE(hit) = ++sTriAge;
++    sBallsOld = 1;
++}
++static const HitBalls* trisOf(s32 ball, const HitEntry* e) {
++    HitTriSlot* t;
++    s32 i, k;
++    const s32 count = e->vectorCount, steps = (count + 3) / 4;
++    if (sTriRoom < sBallCount) {
++        HitTriSlot* n = realloc(sTriSlot, sizeof(*n) * (size_t)sBallRoom);
++        if (n == NULL) {
++            return NULL;
++        }
++        memset(n + sTriRoom, 0, sizeof(*n) * (size_t)(sBallRoom - sTriRoom));
++        sTriSlot = n;
++        sTriRoom = sBallRoom;
++    }
++    if (sTris == NULL && (sTris = malloc(sizeof(*sTris) * TRI_STEPS)) == NULL) {
++        return NULL;
++    }
++    t = &sTriSlot[ball];
++    if (t->entry == e && t->vectors == e->vectors && t->count == count && t->age == HIT_TRI_AGE(e)) {
++        return &sTris[t->start];
++    }
++    if (steps > TRI_STEPS) {
++        return NULL;
++    }
++    if (t->entry == NULL || (t->count + 3) / 4 != steps) { /* (moved: in its place) */
++        if (sTriTop + steps > TRI_STEPS) {
++            memset(sTriSlot, 0, sizeof(*sTriSlot) * (size_t)sTriRoom);
++            sTriTop = 0;
++        }
++        t->start = sTriTop;
++        sTriTop += steps;
++    }
++    t->entry = e;
++    t->vectors = e->vectors;
++    t->count = count;
++    t->age = HIT_TRI_AGE(e);
++    for (i = 0; i < steps * 4; i++) {
++        HitBalls* b = &sTris[t->start + i / 4];
++        const HitVector* v = &e->vectors[i];
++        const Vec* c;
++        f32 lo[3], hi[3], x, y, z, far = 0.0f;
++        if (i >= count) {
++            b->x[i % 4] = b->y[i % 4] = b->z[i % 4] = 0.0f;
++            b->r[i % 4] = -1.0e30f;
++            continue;
++        }
++        c = &v->v0;
++        lo[0] = hi[0] = c->x, lo[1] = hi[1] = c->y, lo[2] = hi[2] = c->z;
++        for (k = 1; k < 3; k++) {
++            c = k == 1 ? &v->v1 : &v->v2;
++            lo[0] = c->x < lo[0] ? c->x : lo[0], hi[0] = c->x > hi[0] ? c->x : hi[0];
++            lo[1] = c->y < lo[1] ? c->y : lo[1], hi[1] = c->y > hi[1] ? c->y : hi[1];
++            lo[2] = c->z < lo[2] ? c->z : lo[2], hi[2] = c->z > hi[2] ? c->z : hi[2];
++        }
++        x = 0.5f * (lo[0] + hi[0]), y = 0.5f * (lo[1] + hi[1]), z = 0.5f * (lo[2] + hi[2]);
++        for (k = 0; k < 3; k++) {
++            f32 d;
++            c = k == 0 ? &v->v0 : k == 1 ? &v->v1 : &v->v2;
++            d = (c->x - x) * (c->x - x) + (c->y - y) * (c->y - y) + (c->z - z) * (c->z - z);
++            far = d > far ? d : far;
++        }
++        b->x[i % 4] = x;
++        b->y[i % 4] = y;
++        b->z[i % 4] = z;
++        b->r[i % 4] = sqrtf(far) * 1.002f + 0.25f; /* (with room for the rounding of the exact tests) */
++    }
++    return &sTris[t->start];
++}
++static s32 triNext(HitWalk* w, const HitEntry* e, s32 i) {
++    const s32 count = e->vectorCount;
++    if (w->tris == NULL) {
++        return i;
++    }
++    for (; i < count; i = (i | 3) + 1) {
++        if ((i & 3) == 0) {
++            HitWalk t;
++            t.end = w->end;
++            t.reach = w->triReach;
++            w->triMask = ballsInReach(&w->tris[i / 4], &t);
++        }
++        {
++            const u32 m = w->triMask >> (i & 3);
++            if (m != 0) {
++                return i + __builtin_ctz(m);
++            }
++        }
++    }
++    return count;
++}
++static s32 triFirst(HitWalk* w, const HitEntry* e) {
++    w->tris = w->table && w->triReach >= 0.0f && e->vectorCount >= TRI_LEAST ? trisOf(w->ball, e) : NULL;
++    return triNext(w, e, 0);
++}
++#endif
 +#else
 +#define OUT_OF_REACH(end, hit, reach) (PSVECDistance(end, &(hit)->centerWorld) > (reach) + (hit)->radius)
 +#endif
@@ -1769,7 +2047,57 @@ index 3e74127c..fec4587b 100644
  static void hitDamageReturnSet(HitEntry* hit, HitDamageReturn* damage, BOOL recursion);
  static void hitObjGetPosSub(HitEntry* hit, Vec* position, s32* counter, BOOL recursion);
  static BOOL chkFilterAttr(HitCheckQuery* query, HitEntry* entry);
-@@ -975,6 +991,7 @@ inline BOOL tempfunc3(HitCheckQuery* query, HitVector* vector) {
+@@ -187,6 +433,9 @@ static HitEntry* _hitEnt(MapFileJoint* joint, HitEntry* parent, Mtx parentMtx, s
+         hit->centerLocal = joint->translation;
+     }
+     MTXMultVec(hit->worldMtx, &hit->centerLocal, &hit->centerWorld);
++#ifdef TARGET_PC
++    portHitBallsChanged();
++#endif
+ 
+     joint->bboxMin.x -= 0.1f;
+     joint->bboxMin.y -= 0.1f;
+@@ -197,6 +446,9 @@ static HitEntry* _hitEnt(MapFileJoint* joint, HitEntry* parent, Mtx parentMtx, s
+ 
+     MTXMultVec(hit->worldMtx, &hit->joint->bboxMax, &vtmp);
+     hit->radius = PSVECDistance(&vtmp, &hit->centerWorld);
++#ifdef TARGET_PC
++    portHitVectorsChanged(hit);
++#endif
+ 
+     {
+         s32 numVectors, j;
+@@ -293,6 +545,9 @@ inline void hitPreCheck(void) {
+     HitEntry* prev;
+ 
+     prev = hitActiveListTop = NULL;
++#ifdef TARGET_PC
++    portHitBallsChanged();
++#endif
+ #endif
+     i = 0;
+     entry = wp->entries;
+@@ -572,6 +827,9 @@ void hitReCalcMatrix(HitEntry* hit, Mtx mtx) {
+     hitReCalcMatrix2(hit, mtx, FALSE);
+     MTXMultVec(hit->worldMtx, &hit->joint->bboxMax, &world);
+     hit->radius = PSVECDistance(&world, &hit->centerWorld);
++#ifdef TARGET_PC
++    portHitVectorsChanged(hit);
++#endif
+ }
+ 
+ /**
+@@ -598,6 +856,9 @@ static void hitReCalcMatrix2(HitEntry* hit, Mtx mtx, BOOL recursion) {
+             PSMTXConcat(hit->worldMtx, hit->mapObj->transformMtx, hit->worldMtx);
+         }
+         PSMTXMultVec(hit->worldMtx, &hit->centerLocal, &hit->centerWorld);
++#ifdef TARGET_PC
++    portHitBallsChanged();
++#endif
+         hitCalcVtxPosition(hit);
+         hit->flags &= ~HIT_FLAG_MTX_DIRTY;
+         if (hit->child != NULL) {
+@@ -975,6 +1236,7 @@ inline BOOL tempfunc3(HitCheckQuery* query, HitVector* vector) {
  }
  
  #if VERSION <= VERSION_DEMO_JP
@@ -1777,7 +2105,7 @@ index 3e74127c..fec4587b 100644
  /** The demo walks every map entry's hit objects (no active list) and has no separate straight-up case. */
  HitEntry* PORT_HOOKABLE(hitCheckVecFilter)(HitCheckQuery* query, HitFilterCallback callback) {
      HitVector* vector2;
-@@ -1018,7 +1035,7 @@ HitEntry* PORT_HOOKABLE(hitCheckVecFilter)(HitCheckQuery* query, HitFilterCallba
+@@ -1018,7 +1280,7 @@ HitEntry* PORT_HOOKABLE(hitCheckVecFilter)(HitCheckQuery* query, HitFilterCallba
                  if (callback != NULL && !callback(query, hit)) {
                      continue;
                  }
@@ -1786,7 +2114,7 @@ index 3e74127c..fec4587b 100644
                      continue;
                  }
                  if (hit->joint->drawMode->cullMode == 1) {
-@@ -1050,7 +1067,7 @@ HitEntry* PORT_HOOKABLE(hitCheckVecFilter)(HitCheckQuery* query, HitFilterCallba
+@@ -1050,7 +1312,7 @@ HitEntry* PORT_HOOKABLE(hitCheckVecFilter)(HitCheckQuery* query, HitFilterCallba
                  if (callback != NULL && !callback(query, hit2)) {
                      continue;
                  }
@@ -1795,7 +2123,7 @@ index 3e74127c..fec4587b 100644
                      continue;
                  }
                  if (hit2->joint->drawMode->cullMode == 1) {
-@@ -1082,7 +1099,7 @@ HitEntry* PORT_HOOKABLE(hitCheckVecFilter)(HitCheckQuery* query, HitFilterCallba
+@@ -1082,7 +1344,7 @@ HitEntry* PORT_HOOKABLE(hitCheckVecFilter)(HitCheckQuery* query, HitFilterCallba
                  if (callback != NULL && !callback(query, hit3)) {
                      continue;
                  }
@@ -1804,12 +2132,52 @@ index 3e74127c..fec4587b 100644
                      continue;
                  }
                  if (hit3->joint->drawMode->cullMode == 1) {
-@@ -1151,8 +1168,13 @@ HitEntry* PORT_HOOKABLE(hitCheckVecFilter)(HitCheckQuery* query, HitFilterCallba
+@@ -1116,6 +1378,12 @@ HitEntry* PORT_HOOKABLE(hitCheckVecFilter)(HitCheckQuery* query, HitFilterCallba
+     return &map[mapIdx].hitEntries[hitIdx];
+ }
+ #else
++#ifdef TARGET_PC
++#define HIT_EACH_TRIANGLE(v) \
++    for (i = triFirst(&walk, entry); i < entry->vectorCount && ((v) = &entry->vectors[i], 1); i = triNext(&walk, entry, i + 1))
++#else
++#define HIT_EACH_TRIANGLE(v) for (i = 0; i < entry->vectorCount; i++, (v)++)
++#endif
+ /**
+  * Casts the ray in query (targetPos, targetDir, targetDistance) against every collision object on the active
+  * list that callback accepts, skipping objects whose bounding sphere is out of reach,
+@@ -1137,6 +1405,9 @@ HitEntry* PORT_HOOKABLE(hitCheckVecFilter)(HitCheckQuery* query, HitFilterCallba
+     f32 minDist;
+     HitVector* vec;
+     f32 reach;
++#ifdef TARGET_PC
++    HitWalk walk;
++#endif
+ 
+     mapGetWork();
+     closest = NULL;
+@@ -1148,18 +1419,37 @@ HitEntry* PORT_HOOKABLE(hitCheckVecFilter)(HitCheckQuery* query, HitFilterCallba
+     reach = query->targetDistance * temp;
+     PSVECScale(&query->targetDir, &endPos, reach);
+     PSVECAdd(&query->targetPos, &endPos, &endPos);
++#ifdef TARGET_PC
++    {
++        walk.end = endPos;
++        walk.reach = reach;
++        walk.at = 0;
++        walk.mask = 0;
++        /* (a hit is on the ray, from its start to targetDistance) */
++        walk.triReach = reach >= 0.0f ? reach * sqrtf(PSVECSquareMag(&query->targetDir)) + 0.01f : -1.0f;
++        walk.table = ballsReady();
++        walk.entry = hitActiveListTop;
++        entry = walkNext(&walk);
++    }
++#else
      entry = hitActiveListTop;
++#endif
      if (query->targetDir.y == 0.0f) {
          while (entry != NULL) {
 +            #ifdef TARGET_PC /* (the cheaper first: the filters only look) */
-+            if (!OUT_OF_REACH(&endPos, entry, reach)) {
++            {
 +                if (callback == NULL || callback(query, entry)) {
 +#else
              if (callback == NULL || callback(query, entry)) {
@@ -1818,13 +2186,30 @@ index 3e74127c..fec4587b 100644
                      if (entry->joint->drawMode->cullMode == 1) {
                          query->singleSided = 1;
                      } else {
-@@ -1178,8 +1200,13 @@ HitEntry* PORT_HOOKABLE(hitCheckVecFilter)(HitCheckQuery* query, HitFilterCallba
+                         query->singleSided = 0;
+                     }
+                     vec = entry->vectors;
+-                    for (i = 0; i < entry->vectorCount; i++, vec++) {
++                    HIT_EACH_TRIANGLE(vec) {
+                         if ((query->singleSided == 0) ||
+                             !(PSVECDotProduct(&vec->normal, &query->targetDir) >= 0.0f)) {
+                             if (checkTriVec_xz(query, vec) && (minDist < 0.0f || minDist > query->targetDistance)) {
+@@ -1173,20 +1463,29 @@ HitEntry* PORT_HOOKABLE(hitCheckVecFilter)(HitCheckQuery* query, HitFilterCallba
+                     }
+                 }
+             }
++#ifdef TARGET_PC
++            entry = walkNext(&walk);
++#else
+             entry = entry->nextActive;
++#endif
+         }
      } else if (query->targetDir.x == 0.0f && query->targetDir.z == 0.0f) {
          if (query->targetDir.y == -1.0f) {
              while (entry != NULL) {
 -                if (callback == NULL || callback(query, entry)) {
 +                #ifdef TARGET_PC /* (the cheaper first: the filters only look) */
-+            if (!OUT_OF_REACH(&endPos, entry, reach)) {
++            {
 +                    if (callback == NULL || callback(query, entry)) {
 +#else
 +            if (callback == NULL || callback(query, entry)) {
@@ -1833,13 +2218,29 @@ index 3e74127c..fec4587b 100644
                          if (entry->joint->drawMode->cullMode == 1) {
                              query->singleSided = 1;
                          } else {
-@@ -1203,8 +1230,13 @@ HitEntry* PORT_HOOKABLE(hitCheckVecFilter)(HitCheckQuery* query, HitFilterCallba
+                             query->singleSided = 0;
+                         }
+                         vector = entry->vectors;
+-                        for (i = 0; i < entry->vectorCount; i++, vector++) {
++                        HIT_EACH_TRIANGLE(vector) {
+                             if (query->singleSided == 0 || !(vector->normal.y <= 0.0f)) {
+                                 if (tempfunc(query, vector) && (minDist < 0.0f || minDist > query->targetDistance)) {
+                                     minDist = query->targetDistance;
+@@ -1199,19 +1498,28 @@ HitEntry* PORT_HOOKABLE(hitCheckVecFilter)(HitCheckQuery* query, HitFilterCallba
+                         }
+                     }
+                 }
++#ifdef TARGET_PC
++                entry = walkNext(&walk);
++#else
+                 entry = entry->nextActive;
++#endif
              }
          } else if (query->targetDir.y == 1.0f) {
              while (entry != NULL) {
 -                if (callback == NULL || callback(query, entry)) {
 +                #ifdef TARGET_PC /* (the cheaper first: the filters only look) */
-+            if (!OUT_OF_REACH(&endPos, entry, reach)) {
++            {
 +                    if (callback == NULL || callback(query, entry)) {
 +#else
 +            if (callback == NULL || callback(query, entry)) {
@@ -1848,12 +2249,32 @@ index 3e74127c..fec4587b 100644
                          if (entry->joint->drawMode->cullMode == 1) {
                              query->singleSided = 1;
                          } else {
-@@ -1232,8 +1264,13 @@ HitEntry* PORT_HOOKABLE(hitCheckVecFilter)(HitCheckQuery* query, HitFilterCallba
+                             query->singleSided = 0;
+                         }
+                         vector = entry->vectors;
+-                        for (i = 0; i < entry->vectorCount; i++, vector++) {
++                        HIT_EACH_TRIANGLE(vector) {
+                             if (query->singleSided == 0 || !(vector->normal.y >= 0.0f)) {
+                                 if (tempfunc2(query, vector) && (minDist < 0.0f || minDist > query->targetDistance)) {
+                                     minDist = query->targetDistance;
+@@ -1224,7 +1532,11 @@ HitEntry* PORT_HOOKABLE(hitCheckVecFilter)(HitCheckQuery* query, HitFilterCallba
+                         }
+                     }
+                 }
++#ifdef TARGET_PC
++                entry = walkNext(&walk);
++#else
+                 entry = entry->nextActive;
++#endif
+             }
+         } else {
+             goto check_entries;
+@@ -1232,15 +1544,20 @@ HitEntry* PORT_HOOKABLE(hitCheckVecFilter)(HitCheckQuery* query, HitFilterCallba
      } else {
      check_entries:
          while (entry != NULL) {
 +            #ifdef TARGET_PC /* (the cheaper first: the filters only look) */
-+            if (!OUT_OF_REACH(&endPos, entry, reach)) {
++            {
 +                if (callback == NULL || callback(query, entry)) {
 +#else
              if (callback == NULL || callback(query, entry)) {
@@ -1863,7 +2284,27 @@ index 3e74127c..fec4587b 100644
                      if (entry->joint->drawMode->cullMode == 1) {
                          query->singleSided = 1;
                      } else {
-@@ -1785,7 +1822,7 @@ HitEntry* portHitCheckDownPairs(HitCheckQuery* query, HitFilterCallback callback
+                         query->singleSided = 0;
+                     }
+                     vector = entry->vectors;
+-                    for (i = 0; i < entry->vectorCount; i++, vector++) {
++                    HIT_EACH_TRIANGLE(vector) {
+                         if (query->singleSided == 0 || !(PSVECDotProduct(&vector->normal, &query->targetDir) >= 0.0f)) {
+                             if (tempfunc3(query, vector) && (minDist < 0.0f || minDist > query->targetDistance)) {
+                                 minDist = query->targetDistance;
+@@ -1253,7 +1570,11 @@ HitEntry* PORT_HOOKABLE(hitCheckVecFilter)(HitCheckQuery* query, HitFilterCallba
+                     }
+                 }
+             }
++#ifdef TARGET_PC
++            entry = walkNext(&walk);
++#else
+             entry = entry->nextActive;
++#endif
+         }
+     }
+     if (closest == NULL) {
+@@ -1785,7 +2106,7 @@ HitEntry* portHitCheckDownPairs(HitCheckQuery* query, HitFilterCallback callback
          if (entry != last) {
              last = entry;
              ok = (callback == NULL || callback(query, entry)) &&
