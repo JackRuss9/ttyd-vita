@@ -126,8 +126,10 @@
 - Mapa: las piezas por nombre se recuerdan, también las que no existen (`mapGetMapObj`); esquinas en una función; la cámara se mira una vez.
 - Todo junto: 36 % más fotogramas del hilo del juego en el mismo tiempo (x64, gor_01, sin gráficos). Imagen idéntica en 4 mapas y en 4.800
   fotogramas de prólogo, combate y multitud (con y sin los cambios que tienen interruptor).
-- Compilación guiada por perfil: `vita/pgo/ttyd.profdata` (clang, `-fprofile-instr-generate` en el PC con este renderizador; 9 mapas y un
-  combate). Lo usa `vita-clang.cmake` si está. Rehacerlo si cambia mucho el código del juego.
+- Orden del código: las 1.650 funciones que más se ejecutan (perfil de clang en el PC, 9 mapas y un combate) van juntas, 616 KB de 22 MB
+  (`vita/cmake/ttyd.x`, el guion de ld con la lista). Compilar con ese perfil (`-fprofile-instr-use`) se probó y se descartó: en ARM (qemu)
+  las colisiones salían casi el doble de caras y lo demás igual.
+- Colisiones: 16 esferas por paso, no 4 (traer un resultado de NEON a la CPU cuesta unos 20 ciclos). 800.000 rayos en ARM, 0 diferencias.
 
 ## Siguiente
 1. Ver en consola lo que ganan las pruebas 7 y 11; después, lo que quede de `marioStDisp` y `animPoseDrawMtx`.

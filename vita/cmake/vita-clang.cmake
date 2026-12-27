@@ -18,12 +18,6 @@ set(CMAKE_CXX_COMPILER_TARGET ${_t})
 set(CMAKE_ASM_COMPILER_TARGET ${_t})
 get_filename_component(_inc ${CMAKE_CURRENT_LIST_DIR}/../include ABSOLUTE)
 set(_f "-mcpu=cortex-a9 -mfpu=neon -mfloat-abi=hard -mthumb -fno-short-enums -D__vita__=1 -DPSP2=1 -D_POSIX_C_SOURCE=200809L -D_DEFAULT_SOURCE -D_GNU_SOURCE -D__DYNAMIC_REENT__ -ffunction-sections -fdata-sections -fno-pic -femulated-tls -Wno-incompatible-function-pointer-types -include ${_inc}/vita_compat.h")
-# What the game runs the most, seen on a PC (the same sources, this renderer: rooms, a battle, a crowd): the compiler lays
-# the code out by it. Without the file, a build without it.
-get_filename_component(_pgo ${CMAKE_CURRENT_LIST_DIR}/../pgo/ttyd.profdata ABSOLUTE)
-if(EXISTS ${_pgo})
-    set(_f "${_f} -fprofile-instr-use=${_pgo}")
-endif()
 set(CMAKE_C_FLAGS_INIT "${_f} -nostdlibinc -isystem ${_inc} -isystem ${VITASDK}/arm-vita-eabi/include")
 set(CMAKE_CXX_FLAGS_INIT "${_f} -nostdinc++ -nostdlibinc -isystem ${VITASDK}/arm-vita-eabi/include/c++/${_gccv} -isystem ${VITASDK}/arm-vita-eabi/include/c++/${_gccv}/arm-vita-eabi -isystem ${_inc} -isystem ${VITASDK}/arm-vita-eabi/include")
 set(CMAKE_TRY_COMPILE_TARGET_TYPE STATIC_LIBRARY)

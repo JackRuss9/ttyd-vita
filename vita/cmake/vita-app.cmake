@@ -7,7 +7,7 @@ set_property(SOURCE ${CMAKE_SOURCE_DIR}/port/src/headless/main_headless.c APPEND
     main=ttyd_headless_main)
 # pthread_cancel: libstdc++ takes a program without it for one without threads (a weak reference, which does not
 # bring it in from libpthread.a), and std::thread throws.
-target_link_options(ttyd PRIVATE -Wl,-u,pthread_cancel -Wl,-q -Wl,--gc-sections -Wl,-z,nocopyreloc -Wl,--wrap=pthread_create)
+target_link_options(ttyd PRIVATE -Wl,-T,${CMAKE_CURRENT_LIST_DIR}/ttyd.x -Wl,-u,pthread_cancel -Wl,-q -Wl,--gc-sections -Wl,-z,nocopyreloc -Wl,--wrap=pthread_create)
 foreach(_f marioStMain marioStDisp animMain battleMain camMain mapMain hitMain evtmgrMain mapDisp marioMain mobjMain npcMain
         fadeMain lightMain itemMain caseMain iconMain extMain winMain statusWinMain effMain shadowMain windowMain portGxFrameEnd
         portGxFrameBegin portGxDrain animPoseDrawMtx hitCheckVecFilter GXCallDisplayList GXLoadTexObj portGxMesh)
