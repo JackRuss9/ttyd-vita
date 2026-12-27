@@ -39,7 +39,7 @@
 ## Prueba 4 en consola (4:3, 100 % de resolución, 22 minutos de juego)
 - 50-60 fps en la introducción y el título, 20 en casa de Mario, 6-12 en el puerto de Rogueport y en las escenas con mapa.
 - Se cerró al abrir el mapa del menú: memoria de vídeo agotada (810 texturas).
-- Los shaders de vértices tardan de 4 a 17 s en compilarse: la VPK lleva los 59 pares ya hechos (`vita/shader-bank`).
+- Los shaders de vértices tardan de 4 a 17 s en compilarse: la VPK lleva los que ya se compilaron en consola (`vita/shader-bank`).
 
 ## Cambios de la prueba 5
 - Un mapa manda de 2.000 a 8.000 listas de unos 5 vértices por fotograma. Las de una malla están seguidas en el fichero: van como
