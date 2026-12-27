@@ -1,6 +1,7 @@
 /* What the game asks of GX and Aurora does not have, or has otherwise (after Paper Cut's port/src/aurora/sdk_aurora.c). */
 #include <dolphin/gx.h>
 #include <dolphin/os.h>
+#include <stdlib.h>
 #include "gx_glue.h"
 
 /* Draw sync: the game sets a token and waits until it comes back before it frees or moves what those draws read. */
@@ -29,7 +30,26 @@ void GXPeekARGB(u16 x, u16 y, u32* color) { /* (the splash of a paper wave: how 
 }
 
 #undef GXCopyDisp
-void portGXCopyDisp(void* dest, GXBool clear) { GXCopyDisp(dest, clear); }
+/* The Vita shows the EFB itself, and a copy to the screen clears it: this game copies at the end of its frame, so the
+ * copy waits for the start of the next one (where The Wind Waker makes it, and the renderer leaves it out). */
+static int sCopyAsked;
+static void* sCopyDest;
+static GXBool sCopyClear;
+void portGXCopyDisp(void* dest, GXBool clear) {
+    if (getenv("TTYD_COPY_AT_END") != NULL) { /* tests on a PC: as the game does it */
+        GXCopyDisp(dest, clear);
+        return;
+    }
+    sCopyAsked = 1;
+    sCopyDest = dest;
+    sCopyClear = clear;
+}
+void portGxCopyNow(void) {
+    if (sCopyAsked) {
+        sCopyAsked = 0;
+        GXCopyDisp(sCopyDest, sCopyClear);
+    }
+}
 
 void GXAliasCopyTex(const void* src, const void* dest) { portGxAliasCopy(src, dest); }
 

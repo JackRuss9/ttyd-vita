@@ -34,6 +34,7 @@ static void log_line(AuroraLogLevel level, const char* module, const char* messa
 #ifdef __vita__
 extern "C" {
 void portVitaPicture(void);
+void aurora_vita_request_title_probe();
 int tww_vita_core3 = 0;                                     // (the renderer's hooks into tww-vita)
 unsigned tww_vita_helper_cpu_mask() { return 0x10000 | 0x40000; } // cores 0 and 2
 void tww_vita_thread_register(const char*) {}
@@ -96,6 +97,10 @@ extern "C" void portGxFrameEnd(void) {
         return;
     sInFrame = false;
     ++sFrames;
+#ifdef __vita__
+    if (sFrames == 300)
+        aurora_vita_request_title_probe(); // (the log says how much of the screen is not black, three times)
+#endif
 #ifndef __vita__
     // $TTYD_GX_SHOTS=N: every Nth frame as a picture (PC, to look at it)
     static const unsigned every = getenv("TTYD_GX_SHOTS") ? unsigned(atoi(getenv("TTYD_GX_SHOTS"))) : 0;
@@ -124,6 +129,7 @@ extern "C" void portGxFrameBegin(void) {
         aurora_update();
         if (aurora_begin_frame()) {
             sInFrame = true;
+            portGxCopyNow();
 #ifdef __vita__
             sWaitUs += unsigned(sceKernelGetSystemTimeWide() - from);
 #endif

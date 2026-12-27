@@ -108,6 +108,34 @@ index c39194b..b20d4cc 100644
    DebugFrameData debug;
    std::vector<RenderPass> passes;
  
+diff --git a/aurora-main/lib/gl/device.cpp b/aurora-main/lib/gl/device.cpp
+index a7b1a11..0ba35db 100644
+--- a/aurora-main/lib/gl/device.cpp
++++ b/aurora-main/lib/gl/device.cpp
+@@ -1,3 +1,4 @@
++#include <cstdlib>
+ #include "device.hpp"
+ 
+ #include "../internal.hpp"
+@@ -27,7 +28,7 @@ namespace aurora::gpu {
+ static Module Log("aurora::gpu");
+ #ifdef TWW_GXM_RUNTIME_SHADERS
+ // Percentage of the GX EFB size used for the render targets (set before initialization).
+-static uint32_t g_vitaEfbScalePercent = 50;
++static uint32_t g_vitaEfbScalePercent = 100; // ttyd-vita: 50 there, set by its menu
+ // The window sizes of the last resize, to rebuild the targets at a new scale.
+ static std::array<uint32_t, 4> g_vitaLastSize{};
+ #endif
+@@ -103,7 +104,8 @@ const RenderTarget& present_source() noexcept {
+ 
+ PresentSource current_present_source() noexcept {
+ #ifndef TWW_GXM_RUNTIME_SHADERS
+-  if (g_presentSourceOverrideActive && g_presentSourceOverride.texture) {
++  static const bool showEfb = getenv("TTYD_SHOW_EFB") != nullptr; // ttyd-vita: on a PC, what the Vita shows
++  if (!showEfb && g_presentSourceOverrideActive && g_presentSourceOverride.texture) {
+     return g_presentSourceOverride;
+   }
+ #else
 diff --git a/aurora-main/lib/gx/gx.cpp b/aurora-main/lib/gx/gx.cpp
 index 57dabc5..70370ae 100644
 --- a/aurora-main/lib/gx/gx.cpp
@@ -202,6 +230,40 @@ index 71fa8b5..80dc241 100644
      if (file < 0)
        break;
      std::snprintf(line, sizeof line, "===== %016llx %s instr=%u secondary=%u discard=%d kpix/f=%.1f draws/f=%.1f =====\n",
+diff --git a/aurora-main/lib/gxm/renderer.cpp b/aurora-main/lib/gxm/renderer.cpp
+index 4650080..94aa683 100644
+--- a/aurora-main/lib/gxm/renderer.cpp
++++ b/aurora-main/lib/gxm/renderer.cpp
+@@ -2930,7 +2930,11 @@ void present(const TexturePtr& source, int32_t x, int32_t y, int32_t width, int3
+         if (rows > 2.f)
+           shown = (rows - whole < 0.02f ? whole : whole - 0.5f) / float(source->height);
+       }
+-      const float region[4]{-1.f, 1.f, 2.f, -2.f / shown}, depth = 0.f;
++      // ttyd-vita: this game's picture is 608 wide in an EFB of 640.
++      float shownX = 1.f;
++      if (const auto efb = vi::configured_fb_size(), visible = vi::visible_fb_size(); visible.x != 0 && efb.x > visible.x)
++        shownX = float(visible.x) / float(efb.x);
++      const float region[4]{-1.f, 1.f, 2.f / shownX, -2.f / shown}, depth = 0.f;
+       r.presentProgram.set_vertex_uniform("region", region, 4);
+       r.presentProgram.set_vertex_uniform("depth", &depth, 1);
+       r.texture(source->gl()).note_gpu_use();
+@@ -2957,6 +2961,16 @@ void present(const TexturePtr& source, int32_t x, int32_t y, int32_t width, int3
+         r.clearProgram.set_fragment_uniform("color", black, 4);
+         r.utility_draw(6);
+       }
++      if (shownX < 1.f && x + width < int32_t(Device::Width)) { // ... nor to the right of it
++        const float left = 2.f * float(x + width) / float(Device::Width) - 1.f;
++        const float beside[4]{left, 1.f, 1.f - left, -2.f};
++        apply_viewport(r.device.context(), 0, 0, Device::Width, Device::Height, 0.f, 1.f);
++        r.clearProgram.bind(blend_info({}, {}), r.output_format());
++        r.clearProgram.set_vertex_uniform("region", beside, 4);
++        r.clearProgram.set_vertex_uniform("depth", &depth, 1);
++        r.clearProgram.set_fragment_uniform("color", black, 4);
++        r.utility_draw(6);
++      }
+       const RasterState presentRaster{};
+       r.capture_draw("present", 0, 6, 6, 1, &presentRaster, source->gl());
+       r.pin(source->gl(), false);
 diff --git a/aurora-main/lib/gxm/runtime_shader.cpp b/aurora-main/lib/gxm/runtime_shader.cpp
 index a7396f8..291fb32 100644
 --- a/aurora-main/lib/gxm/runtime_shader.cpp

@@ -29,6 +29,10 @@
   compilación (los pasos de `scripts/build.sh` de tww-vita) y `TTYD_VITASHARK` la de vitaShaRK. Solo se usan sus cabeceras de GX.
 - El puente está en `vita/gx`. Los VI* de Aurora se renombran (`gx-glue.cmake`): solo sirven para el tamaño de la imagen.
 - `GXSetZScaleOffset` de Aurora dejaba toda la profundidad en un valor: no se veía ningún mapa. Corregido como en el SDK.
+- Prueba 3 en consola: todo en negro. La Vita enseña el propio EFB y la copia a pantalla lo limpia; Wind Waker copia al empezar
+  el fotograma y este juego al acabar. La copia se hace ahora al empezar el siguiente (`portGxCopyNow`). En PC, lo mismo que
+  enseña la Vita: `TTYD_SHOW_EFB=1` (con `TTYD_COPY_AT_END=1` sale negro, como en la prueba 3).
+- La imagen mide 608 de los 640 del EFB: al presentar se recorta.
 - En PC, `vita/cmake/gx-pc.cmake` enlaza el mismo renderizador con OpenGL ES: `TTYD_GX_SHOTS=N` guarda uno de cada N fotogramas.
 - Sin hacer: la caja de lo dibujado (`GXReadBoundingBox` da el recorte entero), `GXPeekARGB`, 16:9, los arreglos de dibujo que
   Paper Cut solo activa con `TTYD_BACKEND_AURORA`.

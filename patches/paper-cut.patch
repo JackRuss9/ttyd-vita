@@ -217,6 +217,20 @@ index bbab6583..096999e5 100644
  
  /* The 2004 SDK's EURGB60 mode (GXFrameBuf.c); Aurora defines the others. */
  GXRenderModeObj GXEurgb60Hz480IntDf = {
+diff --git a/port/src/common/discover_pc.c b/port/src/common/discover_pc.c
+index b5baccde..aa79d360 100644
+--- a/port/src/common/discover_pc.c
++++ b/port/src/common/discover_pc.c
+@@ -537,6 +537,9 @@ static void load(void) {
+ /* (written whole by the writer thread, port/bg_write.h: the marks come at a room's load and its first frames, and the
+    file's open and close on the game thread held them, up to a second on a PC, 12-05) */
+ static void save(void) {
++#ifdef __vita__
++    return; /* (no file: nothing here shows its notices) */
++#endif
+     static const char kHead[] = "# Paper Cut: features found (Things to try, the ready notices). Delete to start again.\n";
+     char p[512];
+     char* text;
 diff --git a/port/src/common/snapheap_pc.c b/port/src/common/snapheap_pc.c
 index 564a729f..affb453a 100644
 --- a/port/src/common/snapheap_pc.c
