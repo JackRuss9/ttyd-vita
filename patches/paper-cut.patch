@@ -2494,7 +2494,7 @@ index bf2895ae..ac0fba16 100644
      do {                            \
          f32 _x = (x);               \
 diff --git a/src/driver/animdrv.c b/src/driver/animdrv.c
-index 9b1210f3..bf97d88a 100644
+index 9b1210f3..24eb7e2c 100644
 --- a/src/driver/animdrv.c
 +++ b/src/driver/animdrv.c
 @@ -54,6 +54,7 @@ static int portWalkTraceOn(void) {
@@ -2911,7 +2911,7 @@ index 9b1210f3..bf97d88a 100644
                      for (jj = 0; jj < drawCallCount; jj++, drawCall++) {
                          s32 fd2;
                          u16 cnt2;
-@@ -7274,6 +7480,500 @@ static inline f32 _animCamAngle(void) {
+@@ -7274,6 +7480,523 @@ static inline f32 _animCamAngle(void) {
  #endif
  }
  
@@ -2989,10 +2989,12 @@ index 9b1210f3..bf97d88a 100644
 + * file the first time and kept; a frame's draw is one message with its matrix, its texture and those corners as the pose has
 + * them now (GXVert.cpp and command_processor.cpp of the console's renderer, MODEL PARTS). $TTYD_NO_PARTS */
 +int GXTtydPartOk(void);
-+u32* GXTtydPartBegin(u32 nv, u32 ni, const f32* pos, const void* texObj, const f32* tex, u32 slot);
++u32* GXTtydPartBegin(const f32* pos, const void* texObj, const f32* tex, u32 slot);
++void GXTtydPartEnd(u32 nv, u32 ni, const u16* idx);
 +int GXTtydPartRefused(unsigned slot);
++unsigned GXTtydPartWhy(unsigned slot); /* since the last call; 0: nothing */
 +void GXTtydPartForget(void);
-+#define PART_FILES 64
++#define PART_FILES 62 /* (of the 64 places for them; extdrv.c and shadowdrv.c have the last) */
 +typedef struct {
 +    u16 nv, ni;
 +    u16* idx;  /* the triangles; after them each corner's position and normal in their arrays */
@@ -3002,7 +3004,7 @@ index 9b1210f3..bf97d88a 100644
 +    const AnimationPoseData* data;
 +    u32 key[12]; /* what the file is (another can come to its place) */
 +    s32 draws;
-+    PartMesh* parts; /* nv 0: not made yet; 0xFFFF: not for this */
++    PartMesh* parts; /* nv 0: not made yet; 0xFFFF: not for this; 0xFFFE: nothing in it */
 +    u32 used;
 +} PartFile;
 +static PartFile sPartFiles[PART_FILES];
@@ -3096,7 +3098,11 @@ index 9b1210f3..bf97d88a 100644
 +        corners += call[i].count;
 +        ni += (call[i].count - 2) * 3;
 +    }
-+    if (corners <= 0 || corners > 4000 || ni > 3000) {
++    if (corners == 0) {
++        m->nv = 0xFFFE;
++        return;
++    }
++    if (corners < 0 || corners > 4000 || ni > 3000) {
 +        return;
 +    }
 +    if (uv != NULL) {
@@ -3246,13 +3252,19 @@ index 9b1210f3..bf97d88a 100644
 +    for (i = 0; i < count; i++) {
 +        const AnimPoseShapeDraw* draw = &data->draws[shape->shapeDrawStart + i];
 +        PartMesh* m = &sPartFile->parts[shape->shapeDrawStart + i];
-+        if (draw->texCount != 1 || draw->drawMode < 0 || draw->drawMode > 4) {
++        if ((u32)draw->texCount > 1 || draw->drawMode < 0 || draw->drawMode > 4) {
 +            return FALSE;
 +        }
 +        if (m->nv == 0) {
 +            partMake(m, data, shape, draw);
 +        }
-+        if (m->nv == 0xFFFF || (tex[i] = partTexture(draw, view, texMtx[i], &moved[i])) == NULL) {
++        if (m->nv == 0xFFFF) {
++            return FALSE;
++        }
++        if (draw->texCount == 0 || m->nv == 0xFFFE) { /* (a colour only: chests, the save block) */
++            tex[i] = NULL;
++            moved[i] = FALSE;
++        } else if ((tex[i] = partTexture(draw, view, texMtx[i], &moved[i])) == NULL) {
 +            return FALSE;
 +        }
 +    }
@@ -3266,6 +3278,9 @@ index 9b1210f3..bf97d88a 100644
 +        const u16* from = m->idx + m->ni;
 +        const u32* uvc = m->uvc;
 +        u32* o;
++        if (m->nv == 0xFFFE) {
++            continue;
++        }
 +        if (!animMaterialSame(draw)) {
 +            const Vec light = {at[0][3], at[1][3], at[2][3]};
 +            mapSetMaterialLight(pose->materialLightFlag, light);
@@ -3275,17 +3290,17 @@ index 9b1210f3..bf97d88a 100644
 +            }
 +            mapSetMaterialTev(draw->texCount, draw->drawMode, pose->materialFlag, *g_modeling_mtx);
 +        }
-+        if (!sPart.texgen) {
++        if (tex[i] != NULL && !sPart.texgen) {
 +            GXSetTexCoordGen2(GX_TEXCOORD0, GX_TG_MTX2x4, GX_TG_TEX0, GX_IDENTITY, GX_FALSE, GX_PTIDENTITY);
 +            sPart.texgen = TRUE;
 +        }
-+        o = GXTtydPartBegin(m->nv, m->ni, &view[0][0], tex[i], moved[i] ? &texMtx[i][0][0] : NULL, (u32)(sPartFile - sPartFiles));
++        o = GXTtydPartBegin(&view[0][0], tex[i], moved[i] ? &texMtx[i][0][0] : NULL, (u32)(sPartFile - sPartFiles));
 +        for (k = 0; k < m->nv; k++, o += 9, from += 2, uvc += 3) {
 +            memcpy(o, &pos[from[0]], 12);
 +            memcpy(o + 3, uvc, 12);
 +            memcpy(o + 6, &nrm[from[1]], 12);
 +        }
-+        GXTtydPartBegin(m->nv, m->ni, (const f32*)m->idx, NULL, NULL, 0);
++        GXTtydPartEnd(m->nv, m->ni, m->idx);
 +        gPartsSent++;
 +    }
 +    return TRUE;
@@ -3378,6 +3393,14 @@ index 9b1210f3..bf97d88a 100644
 +    sPart.cull = -100;
 +    sPart.texgen = FALSE;
 +    sPartFile = parts && sPoseMat.plain && (u32)pose->disableDraw == 0 && !gPortPaperBox && !gBoxArmed && GXTtydPartOk() ? partFileOf(data) : NULL;
++    if (sPartFile != NULL) {
++        const unsigned why = GXTtydPartWhy((unsigned)(sPartFile - sPartFiles));
++        static int said;
++        if (why != 0 && said < 60) {
++            said++;
++            printf("[parts] %s: not drawn whole, %u.%u\n", data->fileName, why & 255, why >> 8);
++        }
++    }
 +    if (sPartFile != NULL && GXTtydPartRefused((unsigned)(sPartFile - sPartFiles))) {
 +        sPartFile = NULL;
 +    }
@@ -3412,7 +3435,7 @@ index 9b1210f3..bf97d88a 100644
  /**
   * Draws a pose with matrix for draw stage xluMode (skipped when the animation file has nothing for that stage,
   * or for a field pose in battle and a battle pose on the field):
-@@ -7443,6 +8143,12 @@ void _animPoseDrawMtx(AnimationPose* pose, Mtx matrix, s32 xluMode, f32 rotY, f3
+@@ -7443,6 +8166,12 @@ void _animPoseDrawMtx(AnimationPose* pose, Mtx matrix, s32 xluMode, f32 rotY, f3
      portAnimArrayRange(data->texVtxBuffer, data->texVtxNum * 2 * sizeof(f32));
  #endif
      GXInvalidateVtxCache();
@@ -3425,7 +3448,7 @@ index 9b1210f3..bf97d88a 100644
      dispProc(-1, data->groupCount - 1, keyframeIdx, nextKeyframeIdx, keyframeBlend);
  #ifdef TARGET_PC
      /* Cool Mode: the glasses on the head dispProc kept, in the model's solid stages (1 and 2: flag 2 is
-@@ -7887,7 +8593,7 @@ static void animPaperPoseDispSub(s32 unused, AnimationPose* arg) {
+@@ -7887,7 +8616,7 @@ static void animPaperPoseDispSub(s32 unused, AnimationPose* arg) {
  #endif
      scale *= 25.74f / (d->bboxMax.y - d->bboxMin.y);
      hh = 0.75f * DEMOGetRenderModeObj()->efbHeight;
@@ -3434,7 +3457,7 @@ index 9b1210f3..bf97d88a 100644
      GXClearBoundingBox();
      MTXTrans(m, 0.0f, 0.25f * -(f32)DEMOGetRenderModeObj()->efbHeight - d->bboxMin.y * scale, 0.0f);
      flags = pose->flags;
-@@ -7922,7 +8628,7 @@ static void animPaperPoseDispSub(s32 unused, AnimationPose* arg) {
+@@ -7922,7 +8651,7 @@ static void animPaperPoseDispSub(s32 unused, AnimationPose* arg) {
  #ifdef TARGET_PC
      pose = arg;
  #endif
@@ -3443,7 +3466,7 @@ index 9b1210f3..bf97d88a 100644
      GXReadBoundingBox(&left, &top, &right, &bottom);
  #ifdef TARGET_PC
      {
-@@ -8022,7 +8728,7 @@ static void animPaperPoseDispSub(s32 unused, AnimationPose* arg) {
+@@ -8022,7 +8751,7 @@ static void animPaperPoseDispSub(s32 unused, AnimationPose* arg) {
      pose->paperTexScaleY = (f32)(pose->paperRectBottom - pose->paperRectTop) / (f32)h;
      GXSetTexCopySrc(left, top, w, h);
      GXSetTexCopyDst(w, h, GX_TF_RGB5A3, GX_FALSE);
@@ -3452,7 +3475,7 @@ index 9b1210f3..bf97d88a 100644
  #ifdef TARGET_PC
      if (!pose->paperCapture0) {
          pose->paperCapture1 = 0;
-@@ -8065,13 +8771,13 @@ int portAnimCaptureDraw(int poseId, const char* anim, f32 frame, int mirror, int
+@@ -8065,13 +8794,13 @@ int portAnimCaptureDraw(int poseId, const char* anim, f32 frame, int mirror, int
      pose->materialColor = (GXColor){0xFF, 0xFF, 0xFF, 0xFF};
      pose->materialColor2 = (GXColor){0xFF, 0xFF, 0xFF, 0xFF};
      pose->materialLightFlag = 0;
@@ -3468,7 +3491,7 @@ index 9b1210f3..bf97d88a 100644
      GXReadBoundingBox(&left, &top, &right, &bottom);
      if (portPaperBoxEnd(&l2, &t2, &r2, &b2) && left <= right) {
          left = l2, top = t2, right = r2, bottom = b2;
-@@ -8161,7 +8867,7 @@ void animPoseDisp_MakeExtTexture(const char* group, const char* anim, f32 frame,
+@@ -8161,7 +8890,7 @@ void animPoseDisp_MakeExtTexture(const char* group, const char* anim, f32 frame,
  
      hw = 0.5f * DEMOGetRenderModeObj()->fbWidth;
      hh = 0.75f * DEMOGetRenderModeObj()->efbHeight;
@@ -3477,7 +3500,7 @@ index 9b1210f3..bf97d88a 100644
      GXClearBoundingBox();
      MTXTrans(m, 0.0f, 0.25f * -(f32)DEMOGetRenderModeObj()->efbHeight, 0.0f);
      flags = pose->flags;
-@@ -8179,7 +8885,7 @@ void animPoseDisp_MakeExtTexture(const char* group, const char* anim, f32 frame,
+@@ -8179,7 +8908,7 @@ void animPoseDisp_MakeExtTexture(const char* group, const char* anim, f32 frame,
      pose->materialColor2 = col2;
      pose->flags = flags;
      pose->materialFlag = matFlag;
@@ -3651,10 +3674,191 @@ index ee7a1aa5..7a64cf67 100644
      for (i = 0; i < 64; i++) {
          for (j = 0; j < 64; j++) {
 diff --git a/src/driver/extdrv.c b/src/driver/extdrv.c
-index 948c44dc..d3b2aec8 100644
+index 948c44dc..f4c3632f 100644
 --- a/src/driver/extdrv.c
 +++ b/src/driver/extdrv.c
-@@ -452,7 +452,7 @@ void extLoadVertex(void) {
+@@ -18,6 +18,10 @@
+ #ifdef TARGET_PC
+ #include "port/platform.h"
+ #endif
++#ifdef TTYD_GX_AURORA
++#include <stdio.h>
++#include <stdlib.h>
++#endif
+ // FAKE: extdrv.c calls animPoseDisp_MakeExtTexture through this prototype (the types it was compiled with) instead of the one in driver/animdrv.h; same registers, behaviour-identical.
+ typedef void (*AnimPoseDisp_MakeExtTextureLocalFn)(const char*, const char*, f32, f32, GXTexObj*, void***, s32*, s32*, s32*, s32*);
+ 
+@@ -401,6 +405,150 @@ void extPoseDraw(s32 index) {
+     }
+ }
+ 
++
++#ifdef TTYD_GX_AURORA
++/* The copies together. Each was a matrix, perhaps a texture, and a list of four corners: the harbour's crowd is some 400
++ * people, and as many shadows. Here their corners go as seen by the camera, all those of a texture in one message.
++ * $TTYD_NO_CROWD_BATCHES */
++int GXTtydClip(f32 m[4]);
++int GXTtydPartOk(void);
++int GXTtydPartRefused(unsigned slot);
++unsigned GXTtydPartWhy(unsigned slot);
++u32* GXTtydPartBegin(const f32* pos, const void* texObj, const f32* tex, u32 slot);
++void GXTtydPartEnd(u32 nv, u32 ni, const u16* idx);
++#define EXT_SLOT 62    /* (animdrv.c and shadowdrv.c leave it free) */
++#define EXT_LOADED 4u  /* the texture GX has, not one of its own */
++void GXTtydPartFlags(u32 flags);
++#define EXT_QUADS 256
++unsigned int gCrowdBatches[2]; /* copies, messages (the log) */
++static struct {
++    u32* o;
++    s32 quads;
++    BOOL flat;
++    f32 clip[4];
++} sTogether;
++
++static BOOL extTogether(void) {
++    static int on = -1, said;
++    const unsigned why = GXTtydPartWhy(EXT_SLOT);
++    if (on < 0) {
++        on = getenv("TTYD_NO_CROWD_BATCHES") == NULL && getenv("TTYD_NO_PARTS") == NULL;
++    }
++    if (why != 0 && said < 5) {
++        said++;
++        printf("[parts] the crowd: not drawn together, %u.%u\n", why & 255, why >> 8);
++    }
++    if (!on || !GXTtydPartOk() || GXTtydPartRefused(EXT_SLOT)) {
++        return FALSE;
++    }
++    sTogether.o = NULL;
++    sTogether.quads = 0;
++    sTogether.flat = GXTtydClip(sTogether.clip);
++    return TRUE;
++}
++
++static void extTogetherSend(void) {
++    static u16 idx[EXT_QUADS * 6];
++    if (sTogether.o == NULL) {
++        return;
++    }
++    if (idx[1] == 0) {
++        s32 i;
++        for (i = 0; i < EXT_QUADS; i++) {
++            u16* q = &idx[i * 6];
++            const u16 v = (u16)(i * 4);
++            q[0] = q[3] = v;
++            q[1] = v + 1;
++            q[2] = q[4] = v + 2;
++            q[5] = v + 3;
++        }
++    }
++    GXTtydPartEnd(sTogether.quads * 4, sTogether.quads * 6, idx);
++    gCrowdBatches[1]++;
++    sTogether.o = NULL;
++}
++
++/* four corners through m (to the camera), with the texture GX has now */
++static void extTogetherQuad(const Mtx m, const f32* vtx, const f32* uv, u32 color) {
++    static const f32 one[12] = {1.0f, 0.0f, 0.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f, 0.0f, 0.0f, 1.0f, 0.0f};
++    Vec v[4];
++    u32 out = 15;
++    u32* o;
++    s32 i;
++    for (i = 0; i < 4; i++, vtx += 3) {
++        const f32 x = m[0][0] * vtx[0] + m[0][1] * vtx[1] + m[0][2] * vtx[2] + m[0][3];
++        const f32 y = m[1][0] * vtx[0] + m[1][1] * vtx[1] + m[1][2] * vtx[2] + m[1][3];
++        const f32 z = m[2][0] * vtx[0] + m[2][1] * vtx[1] + m[2][2] * vtx[2] + m[2][3];
++        const f32 w = 1.01f * (sTogether.flat ? 1.0f : -z), k = sTogether.flat ? 1.0f : z;
++        const f32 cx = sTogether.clip[0] * x + sTogether.clip[1] * k, cy = sTogether.clip[2] * y + sTogether.clip[3] * k;
++        out &= (cx < -w ? 1u : 0u) | (cx > w ? 2u : 0u) | (cy < -w ? 4u : 0u) | (cy > w ? 8u : 0u);
++        v[i].x = x;
++        v[i].y = y;
++        v[i].z = z;
++    }
++    if (out != 0) {
++        return; /* outside the picture */
++    }
++    if (sTogether.o != NULL && sTogether.quads == EXT_QUADS) {
++        extTogetherSend();
++    }
++    if (sTogether.o == NULL) {
++        sTogether.o = GXTtydPartBegin(one, NULL, NULL, EXT_SLOT);
++        GXTtydPartFlags(EXT_LOADED);
++        sTogether.quads = 0;
++    }
++    o = sTogether.o + sTogether.quads * 36;
++    for (i = 0; i < 4; i++, o += 9, uv += 2) {
++        memcpy(o, &v[i], sizeof(Vec));
++        memcpy(o + 3, uv, 8);
++        o[5] = color;
++        o[6] = o[7] = o[8] = 0;
++    }
++    sTogether.quads++;
++    gCrowdBatches[0]++;
++}
++
++static void extTogetherPose(ExtdrvWork* wp, const ExtdrvPose* pose, u32 color) {
++    const s32 texId = pose->texId;
++    Mtx mtx;
++    if (wp->curTex != texId) {
++        ExtdrvTex* tex = &wp->texs[texId];
++        extTogetherSend();
++        GXLoadTexObjPreLoaded(smartTexObj(&tex->obj, tex->image), &tex->region, GX_TEXMAP0);
++        wp->curTex = texId;
++    }
++    PSMTXConcat(camGetCurPtr()->view, *pose->mtx, mtx);
++    extTogetherQuad(mtx, &wp->vtx[texId * 12], wp->uvs, color);
++}
++
++/* The poses of order (n of them), each with its colour, texture by texture: they are solid, with the depth saying who is in
++ * front. The TEV takes the colour from the corners. FALSE: nothing done. */
++BOOL extDrawColored(const s32* order, s32 n, const GXColor* colors) {
++    static s16 first[256], next[1024];
++    ExtdrvWork* wp = extGetWork();
++    s32 i, t;
++    if (n > 1024 || wp->texNum > 256 || !extTogether()) {
++        return FALSE;
++    }
++    memset(first, 0xFF, sizeof first);
++    for (i = n - 1; i >= 0; i--) {
++        const ExtdrvPose* pose = &wp->poses[order[i]];
++        if (pose->flags & EXT_POSE_FLAG_ACTIVE) {
++            next[i] = first[pose->texId];
++            first[pose->texId] = (s16)i;
++        }
++    }
++    for (t = 0; t < wp->texNum; t++) {
++        for (i = first[t]; i >= 0; i = next[i]) {
++            const GXColor c = colors[i];
++            extTogetherPose(wp, &wp->poses[order[i]], (u32)c.r << 24 | (u32)c.g << 16 | (u32)c.b << 8 | c.a);
++        }
++    }
++    extTogetherSend();
++    return TRUE;
++}
++#endif
++
+ /**
+  * Draws every visible pose in sorted order, reloading the texture only when it changes;
+  * the caller loads the render, vertex, texture and TEV setup first.
+@@ -416,6 +564,18 @@ void extDraw(void) {
+ 
+ #ifdef TARGET_PC
+     portInterpKeep(&wp->curTex, sizeof(wp->curTex)); /* as in extPoseDraw */
++#endif
++#ifdef TTYD_GX_AURORA
++    if (extTogether()) {
++        for (i = wp->poseNum - 1, sort = wp->sort; i >= 0; i--, sort++) {
++            pose = &wp->poses[sort->index];
++            if (pose->flags & EXT_POSE_FLAG_ACTIVE) {
++                extTogetherPose(wp, pose, 0xFFFFFFFFu);
++            }
++        }
++        extTogetherSend();
++        return;
++    }
+ #endif
+     for (i = wp->poseNum - 1, sort = wp->sort; i >= 0; i--, sort++) {
+         pose = &wp->poses[sort->index];
+@@ -452,7 +612,7 @@ void extLoadVertex(void) {
      GXClearVtxDesc();
      GXSetVtxDesc(GX_VA_POS, GX_INDEX16);
      GXSetVtxAttrFmt(GX_VTXFMT0, GX_VA_POS, GX_POS_XYZ, GX_F32, 0);
@@ -3663,7 +3867,7 @@ index 948c44dc..d3b2aec8 100644
      /* PC port: the arrays' own sizes (a pointer gives Aurora none): the texture coordinates are a static table
       * in the executable, and the 64 KiB guess ran off its section's end (the Great Tree's Puni crowd crashed
       * Aurora's thread, mri_00..mri_20) */
-@@ -462,7 +462,7 @@ void extLoadVertex(void) {
+@@ -462,7 +622,7 @@ void extLoadVertex(void) {
  #endif
      GXSetVtxDesc(GX_VA_TEX0, GX_INDEX16);
      GXSetVtxAttrFmt(GX_VTXFMT0, GX_VA_TEX0, GX_TEX_ST, GX_F32, 0);
@@ -3672,6 +3876,37 @@ index 948c44dc..d3b2aec8 100644
      portGXSetArraySized(GX_VA_TEX0, wp->uvs, 8, 8 * sizeof(f32)); /* (UVs in the entry function) */
  #else
      GXSetArray(GX_VA_TEX0, wp->uvs, 8);
+@@ -598,6 +758,9 @@ void extDrawShadow(void) {
+     ExtdrvPose* pose;
+     Mtx mtx;
+ 
++#ifdef TTYD_GX_AURORA
++    const BOOL together = extTogether();
++#endif
+     sort = &wp->sort[wp->poseNum - 1];
+     for (i = wp->poseNum - 1; i >= 0; i--, sort--) {
+         pose = &wp->poses[sort->index];
+@@ -607,9 +770,20 @@ void extDrawShadow(void) {
+             if (pose->flags & EXT_POSE_FLAG_SHADOW_Y) {
+                 PSMTXTransApply(mtx, mtx, 0.0f, -(*pose->mtx)[1][3] + pose->shadowY, 0.0f);
+             }
++#ifdef TTYD_GX_AURORA
++            if (together) {
++                extTogetherQuad(mtx, shadow_vtx, shadow_coord, 0);
++                continue;
++            }
++#endif
+             GXLoadPosMtxImm(mtx, 0);
+             GXSetCurrentMtx(0);
+             GXCallDisplayList(shadow_dl, 0x20);
+         }
+     }
++#ifdef TTYD_GX_AURORA
++    if (together) {
++        extTogetherSend();
++    }
++#endif
+ }
 diff --git a/src/driver/fadedrv.c b/src/driver/fadedrv.c
 index c8c2d5a4..c301024a 100644
 --- a/src/driver/fadedrv.c
@@ -5497,10 +5732,21 @@ index 9a2b2b37..81c683c2 100644
              if (!entry->texBuf) {
                  continue;
 diff --git a/src/driver/shadowdrv.c b/src/driver/shadowdrv.c
-index 311b5583..613b7f79 100644
+index 311b5583..437c6530 100644
 --- a/src/driver/shadowdrv.c
 +++ b/src/driver/shadowdrv.c
-@@ -1210,7 +1210,7 @@ static void shadowCharShadowDisp_Polygon(CameraId cameraId, void* param) {
+@@ -25,6 +25,10 @@
+ #include "mario/mariost.h"
+ #include "system.h"
+ #include <string.h>
++#ifdef TTYD_GX_AURORA
++#include <stdio.h>
++#include <stdlib.h>
++#endif
+ #include "driver/mobjdrv.h"
+ #include "eff/eff_n64.h"
+ 
+@@ -1210,7 +1214,7 @@ static void shadowCharShadowDisp_Polygon(CameraId cameraId, void* param) {
              continue;
  #endif
          if (cameraId == CAMERA_OFFSCREEN2) {
@@ -5509,7 +5755,7 @@ index 311b5583..613b7f79 100644
              GXClearBoundingBox();
          }
          PSMTXConcat(view, entry->mtx, m);
-@@ -1223,7 +1223,7 @@ static void shadowCharShadowDisp_Polygon(CameraId cameraId, void* param) {
+@@ -1223,7 +1227,7 @@ static void shadowCharShadowDisp_Polygon(CameraId cameraId, void* param) {
          GXPosition1x8(4);
          GXPosition1x8(5);
          if (cameraId == CAMERA_OFFSCREEN2) {
@@ -5518,7 +5764,7 @@ index 311b5583..613b7f79 100644
              GXReadBoundingBox(&left, &top, &right, &bottom);
              offscreenAddBoundingBox(entry->offscreenId, left, top, right, bottom);
          }
-@@ -1289,7 +1289,7 @@ static void shadowCharShadowDisp_Texture(CameraId cameraId, void* param) {
+@@ -1289,7 +1293,7 @@ static void shadowCharShadowDisp_Texture(CameraId cameraId, void* param) {
              continue;
  #endif
          if (cameraId == CAMERA_OFFSCREEN2) {
@@ -5527,7 +5773,7 @@ index 311b5583..613b7f79 100644
              GXClearBoundingBox();
          }
          PSMTXConcat(view, entry->mtx, m);
-@@ -1304,7 +1304,7 @@ static void shadowCharShadowDisp_Texture(CameraId cameraId, void* param) {
+@@ -1304,7 +1308,7 @@ static void shadowCharShadowDisp_Texture(CameraId cameraId, void* param) {
          GXPosition3f32(-size / 2.0f, 0.0f, -size / 2.0f);
          GXTexCoord2f32(0.0f, 1.0f);
          if (cameraId == CAMERA_OFFSCREEN2) {
@@ -5536,7 +5782,308 @@ index 311b5583..613b7f79 100644
              GXReadBoundingBox(&left, &top, &right, &bottom);
              offscreenAddBoundingBox(entry->offscreenId, left, top, right, bottom);
          }
-@@ -1414,7 +1414,7 @@ static void cylinderShadowDraw(CameraId cameraId, void* param) {
+@@ -1388,6 +1392,288 @@ static inline void shadowSetMatZero(void) {
+     GXSetChanMatColor(GX_COLOR0A0, (GXColor){0, 0, 0, 0});
+ }
+ 
++#ifdef TTYD_GX_AURORA
++/* The round shadows together. A shadow is a volume drawn three times (its front into the picture's alpha, its back to take
++ * out what it doesn't touch, and the dark where the alpha is), each time as three or four lists with the blending set anew: with
++ * twenty people in a street, 240 draws. Those that don't touch each other in the picture go through the three steps together,
++ * their corners already as seen by the camera; one that touches another waits for the next round, so what is over what
++ * stays. $TTYD_NO_SHADOW_BATCHES */
++int GXTtydClip(f32 m[4]);
++int GXTtydPartOk(void);
++int GXTtydPartRefused(unsigned slot);
++unsigned GXTtydPartWhy(unsigned slot);
++u32* GXTtydPartBegin(const f32* pos, const void* texObj, const f32* tex, u32 slot);
++void GXTtydPartEnd(u32 nv, u32 ni, const u16* idx);
++#define SHADOW_SLOT 63 /* (animdrv.c leaves it free) */
++#define SHADOW_CORNERS 128
++#define SHADOW_MOST 128
++typedef struct {
++    s32 nv, ni; /* 0: not made yet; -1: not for this */
++    u8 pos[SHADOW_CORNERS];
++    GXColor clr[SHADOW_CORNERS];
++    u16 idx[400];
++} ShadowMesh;
++unsigned int gShadowBatches[2]; /* shadows, rounds (the log) */
++
++static void shadowMeshList(ShadowMesh* m, const u8* list, s32 size, const GXColor* colors) {
++    s32 at = 0;
++    while (m->nv >= 0 && at + 3 <= size && list[at] != 0) {
++        const u8 cmd = list[at] & 0xF8;
++        const s32 n = list[at + 1] << 8 | list[at + 2];
++        const u8* v = list + at + 3;
++        u16 c[256];
++        s32 i, k;
++        at += 3 + n * 2;
++        if ((cmd != GX_TRIANGLEFAN && cmd != GX_TRIANGLESTRIP && cmd != GX_QUADS) || n > 256 || at > size) {
++            m->nv = -1;
++            return;
++        }
++        for (i = 0; i < n; i++, v += 2) {
++            for (k = 0; k < m->nv; k++) {
++                if (m->pos[k] == v[0] && memcmp(&m->clr[k], &colors[v[1]], sizeof(GXColor)) == 0) {
++                    break;
++                }
++            }
++            if (k == m->nv) {
++                if (k == SHADOW_CORNERS) {
++                    m->nv = -1;
++                    return;
++                }
++                m->pos[k] = v[0];
++                m->clr[k] = colors[v[1]];
++                m->nv++;
++            }
++            c[i] = (u16)k;
++        }
++        for (i = 2; i < n; i++) {
++            if (m->ni + 3 > (s32)(sizeof m->idx / sizeof m->idx[0])) {
++                m->nv = -1;
++                return;
++            }
++            if (cmd == GX_QUADS) {
++                if ((i & 3) >= 2) {
++                    m->idx[m->ni++] = c[i & ~3];
++                    m->idx[m->ni++] = c[i - 1];
++                    m->idx[m->ni++] = c[i];
++                }
++                continue;
++            }
++            m->idx[m->ni++] = cmd == GX_TRIANGLEFAN ? c[0] : (i & 1) ? c[i - 1] : c[i - 2];
++            m->idx[m->ni++] = cmd == GX_TRIANGLEFAN ? c[i - 1] : (i & 1) ? c[i - 2] : c[i - 1];
++            m->idx[m->ni++] = c[i];
++        }
++    }
++}
++
++/* the volume shadowDrawVolume draws; NULL: none. *ok FALSE: not for this */
++static const ShadowMesh* shadowMesh(const ShadowEntry* entry, BOOL* ok) {
++    static ShadowMesh meshes[6];
++    ShadowMesh* m;
++    s32 which;
++    if (entry->type == 1) {
++        which = 5;
++    } else if (entry->flags & SHADOW_FLAG_NO_DECAY) {
++        which = 4;
++    } else { /* (as cylinder) */
++        f32 inner = 1.0f - entry->decay2, a = (cswp->color.a * entry->volume) / 255.0f, b = a * entry->decay;
++        inner = inner < 0.0f ? 0.0f : inner > 1.0f ? 1.0f : inner;
++        if (a <= 0.0f) {
++            return NULL;
++        }
++        b = b <= 0.0f ? 0.0f : b >= 1.0f ? 1.0f : b;
++        which = (inner != 0.0f ? 1 : 0) | (inner != 1.0f && (u8)(255.0f * b) ? 2 : 0);
++    }
++    m = &meshes[which];
++    if (m->nv == 0) {
++        switch (which) {
++            case 5:
++                shadowMeshList(m, cube_dl_top, 0x40, color_tbl_cube);
++                shadowMeshList(m, cube_dl_bottom, 0x20, color_tbl_cube);
++                shadowMeshList(m, cube_dl_side, 0x20, color_tbl_cube);
++                break;
++            case 4:
++                shadowMeshList(m, cylinder_dl_top, 0x40, color_tbl_nodecay);
++                shadowMeshList(m, cylinder_dl_bottom, 0x40, color_tbl_nodecay);
++                shadowMeshList(m, cylinder_dl_side, 0x40, color_tbl_nodecay);
++                break;
++            default: /* 1 the middle, 2 the rim */
++                if (which & 1) {
++                    shadowMeshList(m, cylinder_dl_top_inside, 0x40, color_tbl);
++                }
++                if (which & 2) {
++                    shadowMeshList(m, cylinder_dl_top_outside, 0x40, color_tbl);
++                }
++                shadowMeshList(m, cylinder_dl_bottom, 0x40, color_tbl);
++                shadowMeshList(m, cylinder_dl_side, 0x40, color_tbl);
++                break;
++        }
++    }
++    if (m->nv < 0) {
++        *ok = FALSE;
++        return NULL;
++    }
++    return m;
++}
++
++typedef struct {
++    const ShadowEntry* entry;
++    const ShadowMesh* mesh;
++    s32 first, round; /* its corners in sShadowSeen */
++    f32 box[4];
++} ShadowDraw;
++static Vec sShadowSeen[2048];
++
++static void shadowRound(const ShadowDraw* d, s32 count, s32 round, BOOL colors) {
++    static const f32 one[12] = {1.0f, 0.0f, 0.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f, 0.0f, 0.0f, 1.0f, 0.0f};
++    static u16 idx[3072];
++    u32* o = NULL;
++    s32 nv = 0, ni = 0, i, k;
++    for (i = 0; i < count; i++, d++) {
++        const ShadowMesh* m = d->mesh;
++        if (d->round != round) {
++            continue;
++        }
++        if (o != NULL && (nv + m->nv > 1024 || ni + m->ni > 3072)) {
++            GXTtydPartEnd(nv, ni, idx);
++            o = NULL;
++        }
++        if (o == NULL) {
++            o = GXTtydPartBegin(one, NULL, NULL, SHADOW_SLOT);
++            nv = ni = 0;
++        }
++        for (k = 0; k < m->ni; k++) {
++            idx[ni++] = (u16)(nv + m->idx[k]);
++        }
++        for (k = 0; k < m->nv; k++, o += 9) {
++            memcpy(o, &sShadowSeen[d->first + k], sizeof(Vec));
++            o[3] = o[4] = o[6] = o[7] = o[8] = 0;
++            /* (GX: the corner's alpha by the shadow's, which was a TEV register) */
++            o[5] = colors ? (u32)m->clr[k].r << 24 | (u32)m->clr[k].g << 16 | (u32)m->clr[k].b << 8 |
++                                (u32)(m->clr[k].a * d->entry->alpha + 127) / 255
++                          : 0;
++        }
++        nv += m->nv;
++    }
++    if (o != NULL) {
++        GXTtydPartEnd(nv, ni, idx);
++    }
++}
++
++static BOOL cylinderShadowsTogether(CameraId cameraId) {
++    static ShadowDraw draws[SHADOW_MOST];
++    static int on = -1;
++    const CameraEntry* cam = camGetCurPtr();
++    ShadowEntry* entry = cswp->entries;
++    s32 count = 0, seen = 0, rounds = 0, i, k, r;
++    f32 clip[4];
++    BOOL flat, ok = TRUE;
++    if (on < 0) {
++        on = getenv("TTYD_NO_SHADOW_BATCHES") == NULL && getenv("TTYD_NO_PARTS") == NULL;
++    }
++    {
++        static int said;
++        const unsigned why = GXTtydPartWhy(SHADOW_SLOT);
++        if (why != 0 && said < 5) {
++            said++;
++            printf("[parts] the shadows: not drawn together, %u.%u\n", why & 255, why >> 8);
++        }
++    }
++    if (!on || cameraId == CAMERA_OFFSCREEN2 || !GXTtydPartOk() || GXTtydPartRefused(SHADOW_SLOT)) {
++        return FALSE;
++    }
++    flat = GXTtydClip(clip);
++    for (i = 0; i < cswp->numEntries; i++, entry++) {
++        ShadowDraw* d = &draws[count];
++        BOOL all = FALSE;
++        Mtx m;
++        if (!entry->size || entry->mode != 2 || !(entry->flags & SHADOW_FLAG_PLACED) || entry->camId != cameraId ||
++            portPaperShadowSkip(entry)) {
++            continue;
++        }
++        d->mesh = shadowMesh(entry, &ok);
++        if (!ok) {
++            return FALSE;
++        }
++        if (d->mesh == NULL) {
++            continue;
++        }
++        if (count == SHADOW_MOST - 1 || seen + d->mesh->nv > (s32)(sizeof sShadowSeen / sizeof sShadowSeen[0])) {
++            return FALSE;
++        }
++        d->entry = entry;
++        d->first = seen;
++        d->box[0] = d->box[1] = 1e9f;
++        d->box[2] = d->box[3] = -1e9f;
++        PSMTXConcat(cam->view, entry->mtx, m);
++        for (k = 0; k < d->mesh->nv; k++) {
++            const f32* v = &vertex_tbl[d->mesh->pos[k] * 3];
++            Vec* o = &sShadowSeen[seen + k];
++            f32 w, x, y;
++            o->x = m[0][0] * v[0] + m[0][1] * v[1] + m[0][2] * v[2] + m[0][3];
++            o->y = m[1][0] * v[0] + m[1][1] * v[1] + m[1][2] * v[2] + m[1][3];
++            o->z = m[2][0] * v[0] + m[2][1] * v[1] + m[2][2] * v[2] + m[2][3];
++            w = flat ? 1.0f : -o->z;
++            if (w < 1.0f && !flat) {
++                all = TRUE;
++                continue;
++            }
++            w = 1.0f / w;
++            x = (clip[0] * o->x + clip[1] * (flat ? 1.0f : o->z)) * w;
++            y = (clip[2] * o->y + clip[3] * (flat ? 1.0f : o->z)) * w;
++            d->box[0] = x < d->box[0] ? x : d->box[0];
++            d->box[1] = y < d->box[1] ? y : d->box[1];
++            d->box[2] = x > d->box[2] ? x : d->box[2];
++            d->box[3] = y > d->box[3] ? y : d->box[3];
++        }
++        if (all) { /* (some of it behind the camera) */
++            d->box[0] = d->box[1] = -1e9f;
++            d->box[2] = d->box[3] = 1e9f;
++        } else if (d->box[0] > 1.0f || d->box[1] > 1.0f || d->box[2] < -1.0f || d->box[3] < -1.0f) {
++            continue; /* outside the picture */
++        }
++        d->round = 0;
++        for (k = 0; k < count; k++) { /* (a pixel or so apart, for the edges) */
++            const ShadowDraw* b = &draws[k];
++            if (b->round >= d->round && b->box[0] <= d->box[2] + 0.01f && d->box[0] <= b->box[2] + 0.01f &&
++                b->box[1] <= d->box[3] + 0.01f && d->box[1] <= b->box[3] + 0.01f) {
++                d->round = b->round + 1;
++            }
++        }
++        rounds = d->round + 1 > rounds ? d->round + 1 : rounds;
++        seen += d->mesh->nv;
++        count++;
++    }
++    gShadowBatches[0] += count;
++    gShadowBatches[1] += rounds;
++    if (count == 0) {
++        return TRUE;
++    }
++    shadowSetTev(255);
++    for (r = 0; r < rounds; r++) { /* (each step as in cylinderShadowDraw) */
++        GXSetZMode(GX_TRUE, GX_LEQUAL, GX_FALSE);
++        GXSetCullMode(GX_CULL_BACK);
++        GXSetBlendMode(GX_BM_LOGIC, GX_BL_ONE, GX_BL_ONE, GX_LO_OR);
++        GXSetAlphaUpdate(GX_TRUE);
++        GXSetColorUpdate(GX_FALSE);
++        GXSetChanCtrl(GX_COLOR0A0, GX_FALSE, GX_SRC_REG, GX_SRC_VTX, GX_LIGHT_NULL, GX_DF_CLAMP, GX_AF_NONE);
++        shadowRound(draws, count, r, TRUE);
++        GXSetCullMode(GX_CULL_FRONT);
++        GXSetBlendMode(GX_BM_NONE, GX_BL_SRCALPHA, GX_BL_INVSRCALPHA, GX_LO_CLEAR);
++        shadowSetMatZero();
++        GXSetChanCtrl(GX_COLOR0A0, GX_FALSE, GX_SRC_REG, GX_SRC_REG, GX_LIGHT_NULL, GX_DF_CLAMP, GX_AF_NONE);
++        shadowRound(draws, count, r, FALSE);
++        GXSetCullMode(GX_CULL_BACK);
++        GXSetBlendMode(GX_BM_BLEND, GX_BL_DSTALPHA, GX_BL_INVDSTALPHA, GX_LO_CLEAR);
++        GXSetAlphaUpdate(GX_FALSE);
++        GXSetColorUpdate(GX_TRUE);
++        shadowSetMat();
++        shadowRound(draws, count, r, FALSE);
++    }
++    shadowSetTev(draws[count - 1].entry->alpha);
++    return TRUE;
++}
++#endif
++
+ /**
+  * Draws the cylinder (mode 2, the default) character shadows:
+  * each volume darkens the ground it passes through, and its screen area goes to the shadow's offscreen region.
+@@ -1399,6 +1685,11 @@ static void cylinderShadowDraw(CameraId cameraId, void* param) {
+     Mtx m;
+     u16 left, top, right, bottom;
+ 
++#ifdef TTYD_GX_AURORA
++    if (cylinderShadowsTogether(cameraId)) {
++        return;
++    }
++#endif
+     view = camGetCurPtr()->view;
+     for (i = 0; i < cswp->numEntries; i++, entry++) {
+         if (!entry->size)
+@@ -1414,7 +1705,7 @@ static void cylinderShadowDraw(CameraId cameraId, void* param) {
              continue;
  #endif
          if (cameraId == CAMERA_OFFSCREEN2) {
@@ -5545,7 +6092,7 @@ index 311b5583..613b7f79 100644
              GXClearBoundingBox();
          }
          PSMTXConcat(view, entry->mtx, m);
-@@ -1445,7 +1445,7 @@ static void cylinderShadowDraw(CameraId cameraId, void* param) {
+@@ -1445,7 +1736,7 @@ static void cylinderShadowDraw(CameraId cameraId, void* param) {
          shadowSetMat();
          shadowDrawVolume(entry);
          if (cameraId == CAMERA_OFFSCREEN2) {
@@ -5554,7 +6101,7 @@ index 311b5583..613b7f79 100644
              GXReadBoundingBox(&left, &top, &right, &bottom);
              offscreenAddBoundingBox(entry->offscreenId, left, top, right, bottom);
          }
-@@ -1822,7 +1822,7 @@ static void depthShadowEnd(CameraId cameraId, void* param) {
+@@ -1822,7 +2113,7 @@ static void depthShadowEnd(CameraId cameraId, void* param) {
      // the copy below never reads it unset; setting size before the test (as projShadowEnd does) changes the code
      if (wp->flags & SHADOW_WORK_ALLOC_TEX) {
          size = ShadowSizeTbl[cfg->sizeIdx];
@@ -5960,6 +6507,43 @@ index cc3b27c9..bc505d0c 100644
  #ifdef TARGET_PC
      if (!mobj->paperTexData) {
          memcpy(camGetPtr(camId), saved, sizeof(saved));
+diff --git a/src/event/evt_nannpc.c b/src/event/evt_nannpc.c
+index a225ce9a..3837178a 100644
+--- a/src/event/evt_nannpc.c
++++ b/src/event/evt_nannpc.c
+@@ -280,6 +280,32 @@ static void nannpc_ext_disp(CameraId camera, void* param) {
+             sp->z = np->pos.z;
+         }
+         qqsort(w->sort, w->num, 8, nannpc_zcompare);
++#ifdef TTYD_GX_AURORA
++        { /* (all of a texture in one message, their colours in their corners: extdrv.c) */
++            BOOL extDrawColored(const s32* order, s32 n, const GXColor* colors);
++            static s32 order[1024];
++            static GXColor colors[1024];
++            const s32 n = extGetPoseNum();
++            if (n <= 1024) {
++                BOOL done;
++                for (i = 0; i < n; i++) {
++                    order[i] = w->sort[n - 1 - i].idx;
++                    colors[i] = w->npc[order[i]].color;
++                }
++                GXSetNumChans(1);
++                GXSetChanCtrl(GX_COLOR0A0, GX_FALSE, GX_SRC_REG, GX_SRC_VTX, GX_LIGHT_NULL, GX_DF_NONE, GX_AF_NONE);
++                GXSetTevOrder(GX_TEVSTAGE0, GX_TEXCOORD0, GX_TEXMAP0, GX_COLOR0A0);
++                GXSetTevColorIn(GX_TEVSTAGE0, GX_CC_ZERO, GX_CC_TEXC, GX_CC_RASC, GX_CC_ZERO);
++                GXSetTevAlphaIn(GX_TEVSTAGE0, GX_CA_ZERO, GX_CA_TEXA, GX_CA_RASA, GX_CA_ZERO);
++                done = extDrawColored(order, n, colors);
++                nannpc_loadTev();
++                if (done) {
++                    extLoadTextureExit();
++                    return;
++                }
++            }
++        }
++#endif
+         for (i = extGetPoseNum() - 1; i >= 0; i--) {
+             idx = w->sort[i].idx;
+             GXSetTevColor(1, w->npc[idx].color);
 diff --git a/src/himo.c b/src/himo.c
 index fa8fcb87..cd352544 100644
 --- a/src/himo.c

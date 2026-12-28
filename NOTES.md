@@ -172,6 +172,25 @@ A partir de aquí se trabaja sobre el puerto y la plaza (gor_00-gor_02).
 - Pista de Stylish (Paper Cut): crece y mengua despacio; antes parpadeaba cada dos fotogramas, 53 seguidos en Tattle.
 - Tácticas: solo las opciones del juego (`tactics_extras` a 0).
 
+## Prueba 13 en consola
+Sin errores ni cierres en el registro. Mediana de fps: gor_01 29 (igual), gor_02 44, gor_00 36. Con la plaza llena el juego baja de 32 a 27 ms y el
+renderizador de 37 a 31, pero el fotograma sigue al renderizador. Lo que quedaba dentro:
+- Sombras: unas 21 por fotograma, cada una 3 pasadas de 3 o 4 listas = 240 dibujos por GX con el blending cambiado cada vez.
+- Cofres y bloque de guardar: piezas sin textura, que MODEL PARTS no admitía; unos 600 cuadriláteros por fotograma en gor_00 y gor_01.
+- Dos de cada tres escrituras de registros XF repetían el valor.
+- gor_00 en el prólogo: 400 soldados y 400 sombras, cada uno una lista. gor_02 en la escena de la estrella de cristal (4-17 fps): 3.200 dibujos
+  de effStarStoneDisp_1/2; sin tocar todavía.
+
+## Cambios de la prueba 14
+- SOMBRAS JUNTAS (`cylinderShadowsTogether` en shadowdrv.c): las que no se tocan en pantalla hacen las tres pasadas a la vez; las que se tocan, por
+  rondas. PC: 844 listas a 595 en gor_01, imagen idéntica. `TTYD_NO_SHADOW_BATCHES`.
+- MULTITUDES JUNTAS (`extDraw`, `extDrawShadow`, `extDrawColored`): un mensaje por textura y nada de lo que queda fuera. 1.228 listas a 428 en el
+  prólogo; menos de 90 píxeles sueltos de diferencia. `TTYD_NO_CROWD_BATCHES`.
+- MODEL PARTS admite piezas sin textura, dibujos vacíos y color iluminado con alfa sin iluminar. Una textura que falta un fotograma ya no saca al
+  personaje del camino rápido. `[parts]` en el registro dice quién no va entero y por qué.
+- Filtro de registros XF y del índice de matriz en el hilo del juego (`fifo::write_xf`); se olvida en cada fotograma y con listas que los escriban.
+
 ## Siguiente
-1. Ver en consola lo que gana la prueba 13; después, lo que quede de `marioStDisp` y `animPoseDrawMtx`.
+- effStarStoneDisp_1/2 y effConfettiDisp en un mensaje por malla.
+1. Ver en consola lo que gana la prueba 14; después, lo que quede de `marioStDisp` y `animPoseDrawMtx`.
 2. Estados guardados, imágenes de LiveArea, programas USA y JPN.

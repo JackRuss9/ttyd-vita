@@ -162,6 +162,8 @@ int portVitaMenuPad(unsigned buttons);
 
 unsigned portDrawnCount(void); /* undrawn_pc.c */
 extern unsigned gPosePlans[4], gPartsSent, gMapBatches[4]; /* animdrv.c, mapdrv.c */
+extern unsigned gShadowBatches[2], gCrowdBatches[2]; /* shadowdrv.c, extdrv.c */
+unsigned aurora_ttyd_xf_skipped(void);
 void aurora_ttyd_merged_stats(unsigned* whole_parts);
 static int statusThread(SceSize size, void* arg) {
     static const char* const seqs[] = {"logo", "title", "game", "map change", "battle", "game over", "load"};
@@ -207,10 +209,13 @@ static int statusThread(SceSize size, void* arg) {
             unsigned merged[2];
             aurora_ttyd_merged_stats(merged);
             portGxNativeReport(report, sizeof report, shown);
-            printf("[vita] %s; walks %u kept %u made, parts %u (%u sent whole) and %u outside; map batches %u (%u of one mesh) of %u parts, drawn %u times whole and %u part by part\n", report, gPosePlans[0] / (shown ? shown : 1), gPosePlans[1] / (shown ? shown : 1),
+            printf("[vita] %s; walks %u kept %u made, parts %u (%u sent whole) and %u outside; map batches %u (%u of one mesh) of %u parts, drawn %u times whole and %u part by part; shadows %u in %u rounds; crowd %u in %u; %u registers not repeated\n", report, gPosePlans[0] / (shown ? shown : 1), gPosePlans[1] / (shown ? shown : 1),
                    gPosePlans[2] / (shown ? shown : 1), gPartsSent / (shown ? shown : 1), gPosePlans[3] / (shown ? shown : 1),
                    gMapBatches[0] / (shown ? shown : 1), gMapBatches[2] / (shown ? shown : 1), gMapBatches[1] / (shown ? shown : 1),
-                   merged[0] / (shown ? shown : 1), merged[1] / (shown ? shown : 1));
+                   merged[0] / (shown ? shown : 1), merged[1] / (shown ? shown : 1),
+                   gShadowBatches[0] / (shown ? shown : 1), gShadowBatches[1] / (shown ? shown : 1),
+                   gCrowdBatches[0] / (shown ? shown : 1), gCrowdBatches[1] / (shown ? shown : 1), aurora_ttyd_xf_skipped() / (shown ? shown : 1));
+            gShadowBatches[0] = gShadowBatches[1] = gCrowdBatches[0] = gCrowdBatches[1] = 0;
             gPartsSent = gMapBatches[0] = gMapBatches[1] = gMapBatches[2] = 0;
             gPosePlans[0] = gPosePlans[1] = gPosePlans[2] = gPosePlans[3] = 0;
             portVitaTimes(shown);
@@ -393,7 +398,7 @@ int main(void) {
     scePowerSetGpuXbarClockFrequency(166);
     sceCtrlSetSamplingMode(SCE_CTRL_MODE_ANALOG_WIDE);
     screenInit();
-    printf("[vita] Paper Mario TTYD for the PS Vita, test 13 (%s), main at %p\n", PORT_GAME_ID, (void*)main);
+    printf("[vita] Paper Mario TTYD for the PS Vita, test 14 (%s), main at %p\n", PORT_GAME_ID, (void*)main);
     t = sceKernelCreateThread("ttyd_status", statusThread, 0x10000100 + 10, 0x10000, 0, SCE_KERNEL_CPU_MASK_USER_2, NULL);
     if (t >= 0) {
         sceKernelStartThread(t, 0, NULL);
