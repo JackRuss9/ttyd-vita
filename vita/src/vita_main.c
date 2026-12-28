@@ -167,6 +167,8 @@ unsigned aurora_ttyd_xf_skipped(void);
 void aurora_vita_light_quad_stats(unsigned* out3); /* of the native draws: the whole program, the small one, with its test */
 extern unsigned aurora_ttyd_texture_writes;
 void aurora_ttyd_merged_stats(unsigned* whole_parts);
+extern unsigned gRemembered[3];
+void GXTtydRememberStats(unsigned* kept_made_not_alike);
 static int statusThread(SceSize size, void* arg) {
     static const char* const seqs[] = {"logo", "title", "game", "map change", "battle", "game over", "load"};
     unsigned last = 0, tick = 0, shown = 0;
@@ -221,6 +223,13 @@ static int statusThread(SceSize size, void* arg) {
                    merged[0] / (shown ? shown : 1), merged[1] / (shown ? shown : 1),
                    gShadowBatches[0] / (shown ? shown : 1), gShadowBatches[1] / (shown ? shown : 1),
                    gCrowdBatches[0] / (shown ? shown : 1), gCrowdBatches[1] / (shown ? shown : 1), aurora_ttyd_xf_skipped() / (shown ? shown : 1), programs[0] / (shown ? shown : 1), programs[1] / (shown ? shown : 1), programs[2] / (shown ? shown : 1), writes);
+            {
+                unsigned r[4];
+                const unsigned d = shown ? shown : 1;
+                GXTtydRememberStats(r);
+                printf("[vita] map draws remembered: %u a frame from what is kept, %u as always; kept %u anew, %u not possible\n", gRemembered[0] / d, gRemembered[2] / d, r[1], r[2]);
+                gRemembered[0] = gRemembered[1] = gRemembered[2] = 0;
+            }
             gShadowBatches[0] = gShadowBatches[1] = gCrowdBatches[0] = gCrowdBatches[1] = 0;
             gPartsSent = gMapBatches[0] = gMapBatches[1] = gMapBatches[2] = 0;
             gPosePlans[0] = gPosePlans[1] = gPosePlans[2] = gPosePlans[3] = 0;
@@ -404,7 +413,7 @@ int main(void) {
     scePowerSetGpuXbarClockFrequency(166);
     sceCtrlSetSamplingMode(SCE_CTRL_MODE_ANALOG_WIDE);
     screenInit();
-    printf("[vita] Paper Mario TTYD for the PS Vita, test 15 (%s), main at %p\n", PORT_GAME_ID, (void*)main);
+    printf("[vita] Paper Mario TTYD for the PS Vita, test 16 (%s), main at %p\n", PORT_GAME_ID, (void*)main);
     t = sceKernelCreateThread("ttyd_status", statusThread, 0x10000100 + 10, 0x10000, 0, SCE_KERNEL_CPU_MASK_USER_2, NULL);
     if (t >= 0) {
         sceKernelStartThread(t, 0, NULL);

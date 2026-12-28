@@ -53,7 +53,7 @@ static const int kRun[] = {100, 125, 150};
 #define NUM(a) (int)(sizeof(a) / sizeof((a)[0]))
 
 enum { S_AUTOSAVE, S_FRAMESKIP, S_MUSIC, S_SCREEN, S_FPS, S_NOTICE, S_SKIP, S_SOUNDS, S_TEXT, S_BASIC,
-       A_COPIES = S_BASIC, A_CROWD, A_CHARS, A_HITS, A_TEXTURES, A_BATCHES, A_MESHES, A_MATERIALS, A_NATIVE, A_PARALLEL, A_SHADOWS, A_EXTRAS, A_SOUND, A_TRIM, A_THREADS, S_COUNT };
+       A_COPIES = S_BASIC, A_CROWD, A_CHARS, A_HITS, A_TEXTURES, A_BATCHES, A_MESHES, A_MATERIALS, A_NATIVE, A_PARALLEL, A_REMEMBER, A_SHADOWS, A_EXTRAS, A_SOUND, A_TRIM, A_THREADS, S_COUNT };
 static Item sSettings[S_COUNT] = {
     {"autosave", "AUTOSAVE", kSteps, kSave, 5, 0},
     {"frame_skip", "FRAME SKIP (GAME SPEED)", kSteps, kSkip, 3, 0},
@@ -75,6 +75,7 @@ static Item sSettings[S_COUNT] = {
     {"material_reuse", "MATERIAL REUSE (NEXT START)", ONOFF, 1},
     {"native_draws", "NATIVE DRAWS (NEXT START)", ONOFF, 1},
     {"parallel_drawing", "PARALLEL DRAWING (NEXT START)", ONOFF, 1},
+    {"remember_map", "REMEMBERED MAP DRAWS (NEXT START)", ONOFF, 1},
     {"shadow_batches", "SHADOWS TOGETHER (NEXT START)", ONOFF, 1},
     {"skip_extras", "SKIP UNUSED PC EXTRAS (NEXT START)", ONOFF, 1},
     {"sound", "SOUND (NEXT START)", ONOFF, 1},
@@ -495,6 +496,9 @@ void portVitaMenuStart(void) {
     }
     if (!sSettings[A_NATIVE].value) {
         setenv("TTYD_NO_NATIVE_DRAWS", "1", 1);
+    }
+    if (!sSettings[A_REMEMBER].value) {
+        setenv("TTYD_NO_REMEMBER", "1", 1);
     }
     if (!sSettings[A_PARALLEL].value) {
         setenv("TTYD_NO_PARALLEL", "1", 1);

@@ -117,7 +117,9 @@ static void keep(const void* list, u32 bytes, u32 mask, const MapVcdTable* vcd) 
 
 /* The maps' files move, are let go or are read: what was kept of them is not valid any more. */
 unsigned gPortGxMapGen = 1; /* grows with it (mapdrv.c keeps texture objects) */
+void mapRememberForget(void); /* mapdrv.c */
 void portGxMapsChanged(void) {
+    mapRememberForget();
     gPortGxMapGen++;
 #ifdef __vita__
     if (sSeenCount != 0) {
@@ -214,6 +216,7 @@ void portGxMerged(const void* key) {
 #endif
 }
 void portGxUnmerge(void) { /* (they are made anew) */
+    mapRememberForget();
 #ifdef __vita__
     aurora_ttyd_unmerge_shapes();
 #endif

@@ -205,6 +205,24 @@ cortinas y en el papel que tapa la pantalla.
 - Sombra de la valla de gor_02: la rampa de 16 bits de shadowdrv.c se escribía con los bytes al revés, y la copia Z16 perdía el byte bajo.
 - Título en 4:3 con negro a los lados. Trucos nuevos: 100 puntos por combate, ataque, guardia y superguardia automáticos.
 
+## Prueba 15 en consola
+
+Cortinas y puerto con mucha gente, mucho mejor; trucos, bien. gor_01 (la plaza), 30-40 fps (mediana 37). El programa de la
+sombra de la valla (TexCopyConv Z16) se compiló en plena escena: 2,2 s, una sola vez. Con la plaza sin mapa en pantalla el
+juego iba a 62 fps: dibujar el mapa cuesta unos 10 ms al juego y 12 al hilo de GX, y casi todo es repetir lo mismo.
+Pendiente: los libros del estudio de Frankly (en escenas) y el suelo del teatro (combates con Frankly) destellan a veces. En
+PC no sale: 2200 fotogramas de esa escena y su combate son iguales con y sin dibujo nativo, y ninguno se aparta de sus vecinos.
+
+## Cambios de la prueba 16
+
+- Dibujos del mapa recordados (mapdrv.c, REMEMBERED PARTS; command_processor.cpp, REMEMBERED DRAWS): cada parte tiene una
+  firma con todo lo que toma del juego menos la cámara y su sitio; si no cambia, el procesador ya guarda su dibujo (programa,
+  texturas, constantes) y se le pide con una matriz. Se rehace una vez cada 512. `$TTYD_NO_REMEMBER`, menú "REMEMBERED MAP
+  DRAWS", registro "map draws remembered".
+- En PC se guardan también los vértices, así que se dibuja de verdad desde lo recordado; `$TTYD_REMEMBER_CHECK` compara en su
+  lugar lo guardado con lo que manda el juego en cada fotograma.
+- Los nodos de grupo, sin nada que dibujar, ya no preparan material ni matrices.
+
 ## Siguiente
 - effStarStoneDisp_1/2 y effConfettiDisp en un mensaje por malla.
 1. Ver en consola lo que gana la prueba 15; después, lo que quede de `marioStDisp` y `animPoseDrawMtx`.

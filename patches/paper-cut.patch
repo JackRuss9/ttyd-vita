@@ -4632,7 +4632,7 @@ index 7937ac3c..462ebff7 100644
  					 * pixels); the kept capture samples the same texture */
  					GXAliasCopyTex(buf->address, sh->data->address);
 diff --git a/src/driver/mapdrv.c b/src/driver/mapdrv.c
-index 8171e3b4..a3efdd08 100644
+index 8171e3b4..3e32ea6c 100644
 --- a/src/driver/mapdrv.c
 +++ b/src/driver/mapdrv.c
 @@ -1,6 +1,9 @@
@@ -4757,7 +4757,7 @@ index 8171e3b4..a3efdd08 100644
                          o->flags |= MAPOBJ_FLAG_MTX_DIRTY;
                      }
                  }
-@@ -2336,6 +2381,11 @@ static inline BOOL mapObjIsTranslucent(u32 flags, GXColor objColor, GXColor matC
+@@ -2336,11 +2381,231 @@ static inline BOOL mapObjIsTranslucent(u32 flags, GXColor objColor, GXColor matC
  /** Draws every packed display list of the mesh straight from the map file. */
  static inline void callPackedLists(MapFileMesh* mesh) {
      int j;
@@ -4769,7 +4769,227 @@ index 8171e3b4..a3efdd08 100644
      for (j = 0; j < mesh->displayListCount; j++) {
          GXCallDisplayList((void*)mesh->displayLists.packedLists[j].offset, mesh->displayLists.packedLists[j].size);
      }
-@@ -2422,6 +2472,140 @@ u8 portRemakeMapMinAlpha(const MapFileJoint* jt) {
+ }
+ 
++#ifdef TTYD_GX_AURORA
++#define BATCH_FLAGS (MAPOBJ_FLAG_BBOX_CULL | MAPOBJ_FLAG_IN_GROUP | MAPOBJ_FLAG_DISPLAY_LIST | MAPOBJ_FLAG_NO_BLEND | \
++                     MAPOBJ_FLAG_NO_BLEND2 | MAPOBJ_FLAG_ANIM_MTX | MAPOBJ_FLAG_DEPTH_BIAS | MAPOBJ_FLAG_NO_FOG | \
++                     MAPOBJ_FLAG_TRANSFORM_MTX | MAPOBJ_FLAG_NO_COLOR_STAGE)
++#define BATCH_ALIKE (BATCH_FLAGS & ~(MAPOBJ_FLAG_BBOX_CULL | MAPOBJ_FLAG_IN_GROUP | MAPOBJ_FLAG_ANIM_MTX | MAPOBJ_FLAG_TRANSFORM_MTX))
++/* REMEMBERED PARTS. Each frame a part of the room set its material, its matrices and its arrays again, though nothing of it had
++ * changed but the camera; that was half of the plaza's frame. What a part's draw depends on is gathered here (rememberSign);
++ * when it is as in the frames before, the renderer has the draw and it is asked for with its matrix alone
++ * (command_processor.cpp, REMEMBERED DRAWS). $TTYD_NO_REMEMBER */
++void GXTtydRememberSend(u32 op, u32 id, u32 gen, f32 depth, const f32* m);
++u32 GXTtydRemembered(u32 id);
++extern unsigned gPortGxMapGen;
++#define REMEMBER_ITEMS 2048
++#define REMEMBER_WORDS 128
++typedef struct {
++    const void* key;
++    u32 which, gen, frame, words, tries;
++    s32 still;
++    u32 sign[REMEMBER_WORDS];
++} Remembered;
++static Remembered* sRemembered;
++static s32 sRememberCount;
++static u32 sRememberGen;
++unsigned int gRemembered[3]; /* parts: from what is kept, sent to be kept, as always (the log) */
++
++/* the renderer's meshes go: nothing it keeps of them is good any more */
++void mapRememberForget(void) {
++    if (sRemembered != NULL && sRememberCount != 0) {
++        memset(sRemembered, 0, REMEMBER_ITEMS * sizeof *sRemembered);
++        sRememberCount = 0;
++        GXTtydRememberSend(3, 0, 0, 1.0f, NULL);
++    }
++}
++
++typedef struct {
++    u32 n, w[REMEMBER_WORDS];
++} RememberSign;
++static void signWords(RememberSign* s, const void* p, u32 bytes) {
++    const u32 words = (bytes + 3) / 4;
++    if (s->n + words > REMEMBER_WORDS) {
++        s->n = REMEMBER_WORDS + 1;
++        return;
++    }
++    s->w[s->n + words - 1] = 0;
++    memcpy(&s->w[s->n], p, bytes);
++    s->n += words;
++}
++static void signWord(RememberSign* s, u32 w) {
++    signWords(s, &w, 4);
++}
++
++#define REMEMBER_FLAGS (BATCH_FLAGS | MAPOBJ_FLAG_MTX_DIRTY | MAPOBJ_FLAG_COLOR_ALPHA | MAPOBJ_FLAG_KURURING_PASS)
++static BOOL rememberable(const MapObject* obj) {
++    static int on = -1;
++    if (on < 0) {
++        on = getenv("TTYD_NO_REMEMBER") == NULL && portLean() && (sRemembered = calloc(REMEMBER_ITEMS, sizeof *sRemembered)) != NULL;
++    }
++    return on && (obj->flags & MAPOBJ_FLAG_DISPLAY_LIST) && !(obj->flags & ~REMEMBER_FLAGS) && obj->joints->partCount >= 1 &&
++           obj->joints->partCount <= 8 && !((obj->flags & MAPOBJ_FLAG_COLOR_ALPHA) && obj->color.a == 0);
++}
++
++/* all that a part's draw takes from the game besides the camera and its place */
++static void rememberSign(RememberSign* s, const MapObject* obj, s32 part, const CameraEntry* camera, u32 extra) {
++    const MapEntry* e = &mapGetWork()->entries[0];
++    const MapMaterial* mat = obj->joints->parts[part].material;
++    s->n = 0;
++    signWord(s, obj->flags & (BATCH_ALIKE | MAPOBJ_FLAG_COLOR_ALPHA | MAPOBJ_FLAG_IN_GROUP));
++    signWord(s, (u32)obj->blendMode | (u32)obj->joints->drawMode->cullMode << 8 | (u32)dispGetCurWork()->renderMode << 16);
++    signWord(s, extra);
++    signWords(s, &obj->displayList[part], sizeof obj->displayList[part]);
++    signWord(s, obj->displayListSize[part]);
++    signWords(s, &obj->joints->parts[part].mesh, sizeof(void*));
++    signWord(s, gPortGxMapGen);
++    signWords(s, &obj->color, 4);
++    signWords(s, &mat->blendColor, 4);
++    signWords(s, &obj->joints->parts[0].material->blendColor, 4); /* (it says whether all are see-through) */
++    signWord(s, e->flags);
++    signWord(s, (u32)e->fogType);
++    signWords(s, &e->fogStart, 4);
++    signWords(s, &e->fogEnd, 4);
++    signWords(s, &e->fogColor, 4);
++    signWords(s, &e->blend, 4);
++    signWords(s, &e->blend2, 4);
++    signWords(s, &e->color, 4);
++    signWords(s, &camera->near, 4);
++    signWords(s, &camera->far, 4);
++    signWord(s, (u32)camera->projType);
++    signWord(s, mat->samplerCount);
++    signWords(s, &mat->color, 8);
++    signWords(s, &mat->tevMode, sizeof mat->tevMode);
++    signWords(s, mat->samplers, mat->samplerCount * (u32)sizeof mat->samplers[0]);
++    signWords(s, mat->xforms, mat->samplerCount * (u32)sizeof mat->xforms[0]);
++}
++
++/* 0: as always, 1: as always, and to be kept, 2: kept. *id for rememberDraw and the like */
++static s32 rememberAsk(const void* key, u32 which, const RememberSign* s, u32* id) {
++    u32 h = ((u32)((uintptr_t)key >> 3) * 2654435761u ^ which * 40503u) >> 21;
++    Remembered* r;
++    if (s->n > REMEMBER_WORDS) {
++        return 0;
++    }
++    while ((r = &sRemembered[h])->key != NULL && (r->key != key || r->which != which)) {
++        h = (h + 1) & (REMEMBER_ITEMS - 1);
++    }
++    *id = h;
++    if (r->key == NULL) {
++        if (sRememberCount >= REMEMBER_ITEMS * 3 / 4) {
++            return 0;
++        }
++        sRememberCount++;
++        r->key = key;
++        r->which = which;
++    }
++    if (r->words != s->n || memcmp(r->sign, s->w, s->n * 4) != 0) {
++        r->words = s->n;
++        memcpy(r->sign, s->w, s->n * 4);
++        r->gen = ++sRememberGen;
++        r->still = 0;
++        r->tries = 0;
++        return 0;
++    }
++    if (r->still < 3) { /* (it moves with an animation, perhaps) */
++        r->still++;
++        return 0;
++    }
++    if (GXTtydRemembered(h) == r->gen) {
++        return (++r->frame + h) % 512 == 0 ? 1 : 2; /* (made anew now and then, a few at a time) */
++    }
++#ifndef __vita__
++    {
++        static int check = -1; /* (command_processor.cpp) */
++        if (check < 0) {
++            check = getenv("TTYD_REMEMBER_CHECK") != NULL;
++        }
++        if (check) {
++            return 1;
++        }
++    }
++#endif
++    r->tries++;
++    return r->tries < 12 || (r->tries + h) % 64 == 0; /* (its program can take a while; or it is not for this) */
++}
++static u32 rememberGen(u32 id) {
++    return sRemembered[id].gen;
++}
++/* what the projection's fifth number is multiplied by for the parts of a group that lie on one another (_mapDispMapObj) */
++static f32 rememberDepth(const CameraEntry* camera, f32 scale) {
++    f32 d = 1.0f;
++    d = (d * (camera->far + camera->near)) * (d + scale);
++    return 1.0f + ((scale * (((-2.0f) * camera->far) * camera->near)) / d);
++}
++
++/* a part on its own, or of a group. TRUE: drawn */
++static struct {
++    s32 state[8];
++    u32 id[8];
++    BOOL on;
++    f32 depth;
++    Mtx at;
++} sRememberObj;
++static void rememberPlace(CameraEntry* camera, MapObject* obj) {
++    sRememberObj.depth = 1.0f;
++    if ((obj->flags & MAPOBJ_FLAG_IN_GROUP) && (obj->flags & MAPOBJ_FLAG_DEPTH_BIAS)) {
++        const MapFileJoint* joint;
++        s32 n = 0;
++        for (joint = obj->joints; joint->prev; joint = joint->prev) {
++            n++;
++        }
++        sRememberObj.depth = rememberDepth(camera, 0.01f * n);
++    }
++    PSMTXConcat(camera->view, obj->modelWorldMtx, sRememberObj.at);
++}
++static BOOL rememberObj(CameraId cam, MapObject* obj, CameraEntry* camera) {
++    const s32 parts = obj->joints->partCount;
++    RememberSign s;
++    BOOL all = TRUE;
++    s32 i;
++    sRememberObj.on = rememberable(obj);
++    if (!sRememberObj.on) {
++        if (sRemembered != NULL && parts == 0) {
++            return TRUE; /* (a group's own node: nothing) */
++        }
++        gRemembered[2]++;
++        return FALSE;
++    }
++    for (i = 0; i < parts; i++) {
++        rememberSign(&s, obj, i, camera, 0);
++        sRememberObj.state[i] = rememberAsk(obj, (u32)i | (u32)cam << 8, &s, &sRememberObj.id[i]);
++        all &= sRememberObj.state[i] == 2;
++    }
++    rememberPlace(camera, obj);
++    if (all) {
++        for (i = 0; i < parts; i++) {
++            GXTtydRememberSend(0, sRememberObj.id[i], rememberGen(sRememberObj.id[i]), sRememberObj.depth, &sRememberObj.at[0][0]);
++        }
++        gRemembered[0]++;
++        return TRUE;
++    }
++    gRemembered[2]++;
++    return FALSE;
++}
++/* around the draw of part i, once its state is set */
++static void rememberBegin(s32 state, u32 id, f32 depth, const Mtx at) {
++    if (state == 1) {
++        GXTtydRememberSend(1, id, rememberGen(id), depth, &at[0][0]);
++        gRemembered[1]++;
++    }
++}
++static void rememberEnd(s32 state, u32 id) {
++    if (state == 1) {
++        GXTtydRememberSend(2, id, rememberGen(id), 1.0f, NULL);
++    }
++}
++#endif
++
+ /**
+  * Draws one map object on camera cam: for objects drawn inside a group, sets the GX blend,
+  * alpha test and z mode for its blend mode and (flag 0x8000) biases the depth projection by its index among its
+@@ -2422,6 +2687,140 @@ u8 portRemakeMapMinAlpha(const MapFileJoint* jt) {
      return jt != NULL ? remakeMinAlpha(jt) : 0xFF;
  }
  #endif
@@ -4910,7 +5130,7 @@ index 8171e3b4..a3efdd08 100644
  static void _mapDispMapObj(CameraId cam, MapObject* obj) {
      CameraEntry* camera;
      CameraEntry* cur;
-@@ -2443,6 +2627,15 @@ static void _mapDispMapObj(CameraId cam, MapObject* obj) {
+@@ -2443,6 +2842,15 @@ static void _mapDispMapObj(CameraId cam, MapObject* obj) {
      int remakeUnmark;
      int remakeGc;
  #endif
@@ -4926,7 +5146,19 @@ index 8171e3b4..a3efdd08 100644
  #ifdef TARGET_PC
      /* tests: the draws that follow named by the part's joint (the lighting log, port/gxlog.h) */
      PORT_GXLOG_NAME(obj->joints != NULL ? obj->joints->name : NULL);
-@@ -2678,9 +2871,16 @@ static void _mapDispMapObj(CameraId cam, MapObject* obj) {
+@@ -2541,6 +2949,11 @@ static void _mapDispMapObj(CameraId cam, MapObject* obj) {
+ #endif
+     camera = camGetPtr(cam);
+     current_mp = obj;
++#ifdef TTYD_GX_AURORA
++    if (rememberObj(cam, obj, camera)) {
++        return;
++    }
++#endif
+     if (obj->flags & MAPOBJ_FLAG_IN_GROUP) {
+         if (obj->flags & MAPOBJ_FLAG_DEPTH_BIAS) {
+             n = 0;
+@@ -2678,9 +3091,24 @@ static void _mapDispMapObj(CameraId cam, MapObject* obj) {
                      portRemakeDeferredGcPart();
                  }
  #endif
@@ -4936,14 +5168,22 @@ index 8171e3b4..a3efdd08 100644
                  mapSetPolygonVtxDesc(obj, mesh);
 +#endif
                  GXCallDisplayList(obj->displayList[i], obj->displayListSize[i]);
++#ifdef TTYD_GX_AURORA
++                if (sRememberObj.on) {
++                    rememberBegin(sRememberObj.state[i], sRememberObj.id[i], sRememberObj.depth, sRememberObj.at);
++                }
++#endif
                  callPackedLists(mesh);
 +#ifdef TTYD_GX_AURORA
++                if (sRememberObj.on) {
++                    rememberEnd(sRememberObj.state[i], sRememberObj.id[i]);
++                }
 +                sVtxSet.epoch = aurora_ttyd_vtx_epoch; /* (a material's list and a mesh's set none) */
 +#endif
              }
  
          } else {
-@@ -2752,10 +2952,10 @@ static void mapDispMapGrp(CameraId cam, MapObject* obj) {
+@@ -2752,10 +3180,10 @@ static void mapDispMapGrp(CameraId cam, MapObject* obj) {
  static void mapDispMapObj_off(CameraId cam, MapObject* obj) {
      u16 left, top, right, bottom;
  
@@ -4956,7 +5196,7 @@ index 8171e3b4..a3efdd08 100644
      GXReadBoundingBox(&left, &top, &right, &bottom);
      offscreenAddBoundingBox(obj->offscreenId, left, top, right, bottom);
  }
-@@ -2764,10 +2964,10 @@ static void mapDispMapObj_off(CameraId cam, MapObject* obj) {
+@@ -2764,10 +3192,10 @@ static void mapDispMapObj_off(CameraId cam, MapObject* obj) {
  static void mapDispMapGrp_off(CameraId cam, MapObject* obj) {
      u16 left, top, right, bottom;
  
@@ -4969,7 +5209,7 @@ index 8171e3b4..a3efdd08 100644
      GXReadBoundingBox(&left, &top, &right, &bottom);
      offscreenAddBoundingBox(obj->offscreenId, left, top, right, bottom);
  }
-@@ -2860,19 +3060,19 @@ static void _mapDispMapGrp_NoMaterial(CameraId cam, MapObject* obj) {
+@@ -2860,19 +3288,19 @@ static void _mapDispMapGrp_NoMaterial(CameraId cam, MapObject* obj) {
   * draws the object untextured and stores the screen rectangle the GPU reports in obj->screenRect.
   */
  static void mapDispMapObj_bbox(CameraId cam, MapObject* obj) {
@@ -4993,7 +5233,7 @@ index 8171e3b4..a3efdd08 100644
      GXReadBoundingBox(&obj->screenRect[0], &obj->screenRect[1], &obj->screenRect[2], &obj->screenRect[3]);
  }
  
-@@ -2897,6 +3097,678 @@ static inline BOOL mapClipTest(Vec* v) {
+@@ -2897,6 +3325,699 @@ static inline BOOL mapClipTest(Vec* v) {
  /* PC widescreen: WIDE_X widens the horizontal limit to the 16:9 view's edge */
  #define MAP_CLIP_IN(v) ((v).z > -1.0f && (v).z < 0.0f && (v).x >= -WIDE_X(1.0f) && (v).x <= WIDE_X(1.0f) && (v).y >= -1.0f && (v).y <= 1.0f)
  
@@ -5037,10 +5277,6 @@ index 8171e3b4..a3efdd08 100644
 + * later. $TTYD_NO_MAP_BATCHES */
 +#define BATCH_OBJECTS 2048
 +#define BATCH_WAIT 60
-+#define BATCH_FLAGS (MAPOBJ_FLAG_BBOX_CULL | MAPOBJ_FLAG_IN_GROUP | MAPOBJ_FLAG_DISPLAY_LIST | MAPOBJ_FLAG_NO_BLEND | \
-+                     MAPOBJ_FLAG_NO_BLEND2 | MAPOBJ_FLAG_ANIM_MTX | MAPOBJ_FLAG_DEPTH_BIAS | MAPOBJ_FLAG_NO_FOG | \
-+                     MAPOBJ_FLAG_TRANSFORM_MTX | MAPOBJ_FLAG_NO_COLOR_STAGE)
-+#define BATCH_ALIKE (BATCH_FLAGS & ~(MAPOBJ_FLAG_BBOX_CULL | MAPOBJ_FLAG_IN_GROUP | MAPOBJ_FLAG_ANIM_MTX | MAPOBJ_FLAG_TRANSFORM_MTX))
 +BOOL portGxMerge(const void* key, const MapFileMesh* const* meshes, const Mtx* const* places, s32 count);
 +void portGxMerged(const void* key);
 +void portGxUnmerge(void);
@@ -5511,8 +5747,29 @@ index 8171e3b4..a3efdd08 100644
 +    MapMaterial* material = obj->joints->parts[p->part].material;
 +    GXCullMode cull;
 +    Mtx mtx;
-+    s32 i;
++    s32 i, state = 0;
++    u32 id = 0;
++    f32 depth = 1.0f;
 +    current_mp = obj;
++    if (obj->flags & MAPOBJ_FLAG_DEPTH_BIAS) {
++        depth = rememberDepth(camera, 0.01f * p->o->bias);
++    }
++    if (rememberable(obj) && (b->merged || b->count == 1)) {
++        RememberSign s;
++        rememberSign(&s, obj, p->part, camera, (u32)sBatchMakings << 1 | (u32)(b->merged != 0));
++        state = rememberAsk(b, 0xFFFF, &s, &id);
++        if (state == 2) {
++            if (b->merged) {
++                PSMTXCopy(camera->view, mtx);
++            } else {
++                PSMTXConcat(camera->view, p->o->at, mtx);
++            }
++            GXTtydRememberSend(0, id, rememberGen(id), depth, &mtx[0][0]);
++            gRemembered[0]++;
++            return;
++        }
++    }
++    gRemembered[2]++;
 +    if (obj->flags & MAPOBJ_FLAG_DEPTH_BIAS) { /* (as _mapDispMapObj) */
 +        f32 proj[7];
 +        const f32 scale = 0.01f * p->o->bias;
@@ -5534,12 +5791,16 @@ index 8171e3b4..a3efdd08 100644
 +    mapSetPolygonVtxDescOnce(obj, mesh);
 +    GXCallDisplayList(obj->displayList[p->part], obj->displayListSize[p->part]);
 +    if (b->merged) {
++        rememberBegin(state, id, depth, camera->view);
 +        portGxMerged(b);
++        rememberEnd(state, id);
 +    } else {
 +        for (i = 0; i < b->count; i++, p++) {
 +            PSMTXConcat(camera->view, p->o->at, mtx);
 +            GXLoadPosMtxImm(mtx, 0);
++            rememberBegin(state, id, depth, mtx);
 +            callPackedLists(p->o->obj->joints->parts[p->part].mesh);
++            rememberEnd(state, id);
 +        }
 +    }
 +    sVtxSet.epoch = aurora_ttyd_vtx_epoch;
@@ -5672,7 +5933,7 @@ index 8171e3b4..a3efdd08 100644
  /**
   * Per-frame map draw from mariost: recalculates the object matrices, skips hidden, empty,
   * group-member and fully transparent objects and those whose bounding box is out of view,
-@@ -2924,13 +3796,32 @@ void mapDisp(void) {
+@@ -2924,13 +4045,32 @@ void mapDisp(void) {
      }
  #endif
      entry = wp->entries;
@@ -5705,7 +5966,7 @@ index 8171e3b4..a3efdd08 100644
              if (obj->flags & MAPOBJ_FLAG_DISABLE)
                  continue;
              if ((obj->flags & MAPOBJ_FLAG_HIDE) && !(obj->flags & MAPOBJ_FLAG_OFFSCREEN))
-@@ -2951,10 +3842,20 @@ void mapDisp(void) {
+@@ -2951,10 +4091,20 @@ void mapDisp(void) {
                  continue;
              if (!(obj->flags & MAPOBJ_FLAG_NO_BLEND2) && (entry->flags & MAPENT_FLAG_BLEND2) && entry->blend2.a == 0)
                  continue;
@@ -5726,7 +5987,7 @@ index 8171e3b4..a3efdd08 100644
                  // the eight bounding-box corners, unrolled: the first one inside the view skips to `vis`
                  v.x = joint->bboxMax.x;
                  v.y = joint->bboxMax.y;
-@@ -3014,6 +3915,7 @@ void mapDisp(void) {
+@@ -3014,6 +4164,7 @@ void mapDisp(void) {
                  PSMTX44MultVec(camera->projection, &v, &v);
                  if (MAP_CLIP_IN(v))
                      goto vis;
@@ -5734,7 +5995,7 @@ index 8171e3b4..a3efdd08 100644
  #ifdef TARGET_PC
                  /* split screen: what the other players' view sees is drawn too (port/split_screen.h) */
                  if (portSplitScreenSeesBox(mtx, &joint->bboxMin, &joint->bboxMax))
-@@ -3063,7 +3965,7 @@ void mapDisp(void) {
+@@ -3063,7 +4214,7 @@ void mapDisp(void) {
  #ifdef TARGET_PC
      portRemakeMapDisp(); /* Remake maps: the remake room, when it stands in for this one */
  #endif
@@ -5743,7 +6004,7 @@ index 8171e3b4..a3efdd08 100644
      portWideMapDrawn(); /* widescreen: the bars per camera angle (port/src/aurora/widescreen_aurora.c) */
  #endif
  }
-@@ -4148,7 +5050,11 @@ static void mapSetMaterial(MapObject* obj, void* material) {
+@@ -4148,7 +5299,11 @@ static void mapSetMaterial(MapObject* obj, void* material) {
      for (i = mat->samplerCount - 1; i >= 0; i--) {
          sampler = mat->samplers[i];
          wp = mapGetWork();
@@ -5755,7 +6016,7 @@ index 8171e3b4..a3efdd08 100644
          desc = TEXGet(wp->entries[obj->groupIndex].tpl, k);
          if (desc->textureHeader->minLOD == desc->textureHeader->maxLOD) {
              mip = GX_FALSE;
-@@ -4159,6 +5065,9 @@ static void mapSetMaterial(MapObject* obj, void* material) {
+@@ -4159,6 +5314,9 @@ static void mapSetMaterial(MapObject* obj, void* material) {
                       (GXTexWrapMode)texwrap_tbl[sampler->wrapS], (GXTexWrapMode)texwrap_tbl[sampler->wrapT],
                       mip);
          GXInitTexObjLOD(&texObj, GX_LINEAR, GX_LINEAR, desc->textureHeader->minLOD, desc->textureHeader->maxLOD, desc->textureHeader->LODBias, GX_FALSE, desc->textureHeader->edgeLODEnable, GX_ANISO_1);
@@ -5765,7 +6026,7 @@ index 8171e3b4..a3efdd08 100644
          GXLoadTexObj(&texObj, (GXTexMapID)texIdx);
          texIdx++;
      }
-@@ -4412,6 +5321,10 @@ static void mapSetPolygon(MapObject* obj, MapFileMesh* mesh) {
+@@ -4412,6 +5570,10 @@ static void mapSetPolygon(MapObject* obj, MapFileMesh* mesh) {
              GXSetVtxAttrFmt(GX_VTXFMT0, GX_VA_TEX0 + i, GX_TEX_ST, GX_S16, (u8)wp->entries[obj->groupIndex].vcdTable->texFrac[i]);
              GXSetArray(GX_VA_TEX0 + i, mesh->vcdTable->texCoords[i]->data, 4);
          }
@@ -5776,7 +6037,7 @@ index 8171e3b4..a3efdd08 100644
          for (i = 0; i < mesh->displayListCount; i++) {
              GXCallDisplayList((void*)mesh->displayLists.packedLists[i].offset, mesh->displayLists.packedLists[i].size);
          }
-@@ -4524,6 +5437,21 @@ MapFileJoint* mapSearchDmdJoint(MapFileJoint* joint, const char* name) {
+@@ -4524,6 +5686,21 @@ MapFileJoint* mapSearchDmdJoint(MapFileJoint* joint, const char* name) {
      return mapSearchDmdJointSub2(joint, name, "|");
  }
  
@@ -5798,7 +6059,7 @@ index 8171e3b4..a3efdd08 100644
  /**
   * The map object of the active group whose joint is called name, or NULL;
   * the lookup behind the map object script helpers.
-@@ -4534,20 +5462,58 @@ MapObject* mapGetMapObj(const char* name) { // 1:1
+@@ -4534,20 +5711,58 @@ MapObject* mapGetMapObj(const char* name) { // 1:1
      int j;
      int i;
      MapObject* object;
@@ -5857,7 +6118,7 @@ index 8171e3b4..a3efdd08 100644
      return 0;
  }
  
-@@ -4568,9 +5534,11 @@ void mapObjFlagOn(const char* name, u32 flags) {
+@@ -4568,9 +5783,11 @@ void mapObjFlagOn(const char* name, u32 flags) {
      }
  #if VERSION <= VERSION_DEMO_JP
      obj->flags |= flags;
@@ -5869,7 +6130,7 @@ index 8171e3b4..a3efdd08 100644
      }
  #endif
  }
-@@ -4597,9 +5565,11 @@ void mapObjFlagOff(const char* name, u32 flags) {
+@@ -4597,9 +5814,11 @@ void mapObjFlagOff(const char* name, u32 flags) {
  static void mapFlgOn(MapObject* obj, u32 flags, BOOL doNext) {
  #if VERSION <= VERSION_DEMO_JP
      obj->flags |= flags;
@@ -5881,7 +6142,7 @@ index 8171e3b4..a3efdd08 100644
      }
  #endif
      if (obj->child) {
-@@ -4750,6 +5720,7 @@ void mapObjRotate(const char* name, f32 x, f32 y, f32 z) {
+@@ -4750,6 +5969,7 @@ void mapObjRotate(const char* name, f32 x, f32 y, f32 z) {
              MTXConcat(obj->transformMtx, rotX, obj->transformMtx);
          }
          obj->flags |= MAPOBJ_FLAG_TRANSFORM_MTX;
@@ -5889,7 +6150,7 @@ index 8171e3b4..a3efdd08 100644
          obj->flags |= MAPOBJ_FLAG_MTX_DIRTY;
      }
  }
-@@ -4769,6 +5740,7 @@ void mapObjTranslate(const char* name, f32 x, f32 y, f32 z) {
+@@ -4769,6 +5989,7 @@ void mapObjTranslate(const char* name, f32 x, f32 y, f32 z) {
          MTXTrans(trans, x / 10.0f, y / 10.0f, z / 10.0f);
          MTXConcat(obj->transformMtx, trans, obj->transformMtx);
          obj->flags |= MAPOBJ_FLAG_TRANSFORM_MTX;
@@ -5897,7 +6158,7 @@ index 8171e3b4..a3efdd08 100644
          obj->flags |= MAPOBJ_FLAG_MTX_DIRTY;
      }
  }
-@@ -4788,6 +5760,7 @@ void mapObjScale(const char* name, f32 x, f32 y, f32 z) {
+@@ -4788,6 +6009,7 @@ void mapObjScale(const char* name, f32 x, f32 y, f32 z) {
          MTXScale(scale, x, y, z);
          MTXConcat(obj->transformMtx, scale, obj->transformMtx);
          obj->flags |= MAPOBJ_FLAG_TRANSFORM_MTX;

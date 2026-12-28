@@ -114,6 +114,8 @@ extern "C" void portGxReport(char* out, size_t size, unsigned frames) {
 // native draws (and their quads) and the ones drawn as always, by reason (command_processor.cpp vita_native_immediate)
 extern "C" unsigned GXTtydFastModels();
 extern "C" unsigned gPartsSent, gMapBatches[4]; // animdrv.c, mapdrv.c
+extern "C" unsigned gRemembered[3];
+extern "C" void GXTtydRememberStats(unsigned* out); // command_processor.cpp
 extern "C" unsigned gShadowBatches[2], gCrowdBatches[2]; // shadowdrv.c, extdrv.c
 extern "C" unsigned aurora_ttyd_xf_skipped(void);
 static void shadowStats() {
@@ -220,6 +222,12 @@ extern "C" void portGxFrameEnd(void) {
         portGxNativeReport(native, sizeof native, 60);
         printf("[stats] %s; plans %u kept %u made, parts %u (%u sent whole) and %u outside; map batches %u of %u parts\n", native, gPosePlans[0], gPosePlans[1], gPosePlans[2], gPartsSent, gPosePlans[3], gMapBatches[0], gMapBatches[1]);
         shadowStats();
+        {
+            unsigned r[4];
+            GXTtydRememberStats(r);
+            printf("[stats] remembered: game %u from what is kept, %u to keep, %u as always; renderer %u, %u, %u not possible, %u not alike\n", gRemembered[0] / 60, gRemembered[1], gRemembered[2] / 60, r[0] / 60, r[1], r[2], r[3]);
+            gRemembered[0] = gRemembered[1] = gRemembered[2] = 0;
+        }
         gPartsSent = gMapBatches[0] = gMapBatches[1] = gMapBatches[2] = 0;
         gPosePlans[0] = gPosePlans[1] = gPosePlans[2] = gPosePlans[3] = 0;
         for (int i = 0; i < 8; ++i) c[i] = 0;
