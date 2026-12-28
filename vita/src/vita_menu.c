@@ -51,7 +51,7 @@ static const int kRun[] = {100, 125, 150};
 #define NUM(a) (int)(sizeof(a) / sizeof((a)[0]))
 
 enum { S_AUTOSAVE, S_FRAMESKIP, S_MUSIC, S_SCREEN, S_FPS, S_NOTICE, S_SKIP, S_SOUNDS, S_TEXT, S_BASIC,
-       A_COPIES = S_BASIC, A_CHARS, A_HITS, A_TEXTURES, A_MESHES, A_MATERIALS, A_NATIVE, A_PARALLEL, A_EXTRAS, A_SOUND, A_TRIM, A_THREADS, S_COUNT };
+       A_COPIES = S_BASIC, A_CHARS, A_HITS, A_TEXTURES, A_BATCHES, A_MESHES, A_MATERIALS, A_NATIVE, A_PARALLEL, A_EXTRAS, A_SOUND, A_TRIM, A_THREADS, S_COUNT };
 static Item sSettings[S_COUNT] = {
     {"autosave", "AUTOSAVE", kSteps, kSave, 5, 0},
     {"frame_skip", "FRAME SKIP (GAME SPEED)", kSteps, kSkip, 3, 0},
@@ -67,6 +67,7 @@ static Item sSettings[S_COUNT] = {
     {"fast_characters", "FAST CHARACTERS (NEXT START)", ONOFF, 1},
     {"fast_collisions", "FAST COLLISIONS (NEXT START)", ONOFF, 1},
     {"fast_textures", "FAST TEXTURES (NEXT START)", ONOFF, 1},
+    {"map_batches", "MAP PARTS TOGETHER (NEXT START)", ONOFF, 1},
     {"map_meshes", "MAP MESHES IN GPU MEMORY (NEXT START)", ONOFF, 1},
     {"material_reuse", "MATERIAL REUSE (NEXT START)", ONOFF, 1},
     {"native_draws", "NATIVE DRAWS (NEXT START)", ONOFF, 1},
@@ -455,6 +456,10 @@ void portVitaMenuStart(void) {
     if (!sSettings[A_CHARS].value) {
         setenv("TTYD_NO_FAST_MODELS", "1", 1);
         setenv("TTYD_NO_POSE_PLANS", "1", 1);
+        setenv("TTYD_NO_PARTS", "1", 1);
+    }
+    if (!sSettings[A_BATCHES].value) {
+        setenv("TTYD_NO_MAP_BATCHES", "1", 1);
     }
     if (!sSettings[A_HITS].value) {
         setenv("TTYD_NO_HIT_TABLE", "1", 1);
@@ -484,6 +489,7 @@ void portVitaMenuStart(void) {
     if (!sSettings[A_THREADS].value) {
         setenv("TTYD_NO_THREADS", "1", 1);
     }
+    setenv("TTYD_SET_tactics_extras", "0", 0); /* (Badges and the rest of Paper Cut's in Tactics: their windows are not here) */
     setenv("TTYD_SET_discover_notices", "0", 0); /* (cards on Paper Cut's own menus, which this port does not have) */
     printf("[menu] settings:");
     {

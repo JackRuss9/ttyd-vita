@@ -153,6 +153,25 @@ tik_04 35/27/25; tik_05 35/27/29; nok_00 34/29/24; hei_01 41; hei_13 42; tik_01 
 - `ttyd.x`: hueco de 8 KB tras el código; sin él vita-elf-create fallaba según el tamaño.
 - Lógica y dibujo a la vez: no. El dibujo lee poses, cámara, mapa y efectos que la lógica cambia, y las NPC se animan mientras se dibujan.
 
+## Prueba 12 en consola
+Mediana de fps (antes): gor_01 29 (18); gor_02 47 (28); gor_00 34 (30); tik_00-04 57 (30-49); nok_00 46 (34). Con la plaza llena, 20-25: juego 32 ms
+sin la espera, renderizador 37 ms. Del renderizador: piezas de personaje 12,6 ms (417 mensajes, 5.000 vértices), registros XF 5,2, reparto 5,5,
+mapa unos 9,5. Del juego: poses 11,4 (3,7 son objetos: `animPoseDraw` no pasaba por la marca), mapa unos 10,5.
+A partir de aquí se trabaja sobre el puerto y la plaza (gor_00-gor_02).
+
+## Cambios de la prueba 13
+- MODEL PARTS (`partDraw` en animdrv.c, `GXTtydPartBegin`, `vita_model_part`): cada pieza de personaje es un solo mensaje con su matriz, su
+  textura, sus esquinas una vez cada una y sus triángulos (topología guardada por fichero). No pasa por los registros de GX. En el renderizador,
+  matriz, luz y proyección de cuatro en cuatro (NEON; 300.000 vértices en ARM con qemu: mismos colores que la versión escalar).
+- MAP BATCHES (`batches*` en mapdrv.c, `aurora_ttyd_merge_shapes`): las piezas opacas del mapa que llevan un segundo quietas y comparten todo se
+  dibujan juntas, con sus vértices ya en el espacio del mundo. Las que se tapan en el mismo plano (pintadas en una pared) se buscan al cargar la
+  sala y van por niveles, para conservar cuál se ve. Si una se mueve o se oculta, el grupo se deshace y se rehace un segundo después.
+  gor_01: 550 de 877 piezas en 62 grupos (comprobación en el PC pieza a pieza: el mapa sale igual en 9 salas y en el prólogo con combate; los vértices unidos solo se dibujan en la consola).
+- Producto de matrices por vectores (`vita/gx/gx_mtx.c`); la niebla de los personajes ya no se prepara en cada pieza.
+- Lección del poder estelar: el rectángulo iluminado sigue a la barra y al público en 16:9.
+- Pista de Stylish (Paper Cut): crece y mengua despacio; antes parpadeaba cada dos fotogramas, 53 seguidos en Tattle.
+- Tácticas: solo las opciones del juego (`tactics_extras` a 0).
+
 ## Siguiente
-1. Ver en consola lo que gana la prueba 12; después, lo que quede de `marioStDisp` y `animPoseDrawMtx`.
+1. Ver en consola lo que gana la prueba 13; después, lo que quede de `marioStDisp` y `animPoseDrawMtx`.
 2. Estados guardados, imágenes de LiveArea, programas USA y JPN.

@@ -1,5 +1,5 @@
 diff --git a/CMakeLists.txt b/CMakeLists.txt
-index d57312b9..9c4714c1 100644
+index d57312b9..42d99434 100644
 --- a/CMakeLists.txt
 +++ b/CMakeLists.txt
 @@ -32,6 +32,9 @@ if(NOT DEFINED CMAKE_PROJECT_TOP_LEVEL_INCLUDES AND NOT "$ENV{PAPERCUT_NODEPCACH
@@ -110,7 +110,18 @@ index d57312b9..9c4714c1 100644
  endif()
  
  # Save states (port/src/aurora/savestate_aurora.c; Aurora with static RELs):
-@@ -3311,3 +3348,15 @@ if(TTYD_SETTINGS_LAYOUT_CHECK AND TTYD_BACKEND STREQUAL "aurora" AND NOT CMAKE_C
+@@ -1362,6 +1399,10 @@ if(TTYD_HEADLESS_AURORA_MTX)
+     if(NOT MSVC)
+         target_compile_options(headless_mtx PRIVATE -ffp-contract=off)
+     endif()
++    if(TTYD_GX_AURORA_DIR) # its product by vectors (vita/gx/gx_mtx.c)
++        set_source_files_properties(${_amtx}/mtx.c PROPERTIES COMPILE_DEFINITIONS C_MTXConcat=C_MTXConcat_plain)
++        target_sources(headless_mtx PRIVATE ${TTYD_VITA_DIR}/gx/gx_mtx.c)
++    endif()
+     target_link_libraries(ttyd PRIVATE headless_mtx)
+ endif()
+ # TTYD_HEADLESS_LTO (headless, clang): link-time optimization of the game's
+@@ -3311,3 +3352,15 @@ if(TTYD_SETTINGS_LAYOUT_CHECK AND TTYD_BACKEND STREQUAL "aurora" AND NOT CMAKE_C
          COMMAND $<TARGET_FILE:ttyd> --settings-layout-check
          COMMENT "Checking every setting has its place (settings_layout.cpp)")
  endif()
@@ -383,6 +394,18 @@ index e02ae69e..3eb17404 100644
 +void GXAliasCopyTex(const void* src, const void* dest);
 +#endif
  #endif
+diff --git a/port/include/port/emblem.h b/port/include/port/emblem.h
+index b59350a7..c53ea9b4 100644
+--- a/port/include/port/emblem.h
++++ b/port/include/port/emblem.h
+@@ -23,6 +23,7 @@ extern "C" {
+ /* bindName: the texture's name in the model (AnimTexBind, e.g. "hara/c_luigi/tex/l.tga"); data, width, height,
+  * format: the texture as it is loaded; modelView: view x model, the paper lying in the model's x-y plane.
+  * The s coordinate to mirror about (0..1, the letter's middle), or -1: not an emblem, or seen the right way. */
++int portEmblemIs(const char* bindName); /* a texture with a letter to keep the right way round */
+ float portEmblemFlipCenter(const char* bindName, const void* data, int width, int height, int format,
+                            const float (*modelView)[4]);
+ 
 diff --git a/port/include/port/gx_arrays.h b/port/include/port/gx_arrays.h
 index 3f474515..ad797d4a 100644
 --- a/port/include/port/gx_arrays.h
@@ -592,11 +615,17 @@ index b5baccde..aa79d360 100644
      char p[512];
      char* text;
 diff --git a/port/src/common/emblem_pc.c b/port/src/common/emblem_pc.c
-index 26ddabe8..5a04bb47 100644
+index 26ddabe8..151d5c95 100644
 --- a/port/src/common/emblem_pc.c
 +++ b/port/src/common/emblem_pc.c
-@@ -76,12 +76,12 @@ static float centerOf(const void* data, int width, int height, int format) {
+@@ -74,14 +74,18 @@ static float centerOf(const void* data, int width, int height, int format) {
+     return c;
+ }
  
++int portEmblemIs(const char* bindName) {
++    return isEmblem(bindName);
++}
++
  float portEmblemFlipCenter(const char* bindName, const void* data, int width, int height, int format,
                             const float (*modelView)[4]) {
 -    if (modelView == NULL || !isEmblem(bindName)) {
@@ -1702,6 +1731,24 @@ index e7c69296..848b117f 100644
      if (bind(s, (struct sockaddr*)&a6, sizeof(a6)) != 0 || listen(s, 4) != 0) {
          ssLog("net: can't listen on port %d", S.port);
          closeSocket(s);
+diff --git a/port/src/common/stylish_cue_pc.c b/port/src/common/stylish_cue_pc.c
+index 9d2bdb98..d12dac8b 100644
+--- a/port/src/common/stylish_cue_pc.c
++++ b/port/src/common/stylish_cue_pc.c
+@@ -59,7 +59,13 @@ static void cueDisp(CameraId camId, void* param) {
+     screen.z = 0.0f;
+     if (f > sDraw.start && f <= sDraw.end) {
+         /* the window: full size, blinking (two frames large, two a little smaller) */
++#ifdef TTYD_GX_AURORA
++        /* ttyd-vita: Goombella's Tattle has a window of 53 frames, all of them of that blinking: a slow swell instead */
++        const int k = (f - sDraw.start) % 32;
++        scale = 1.25f + 0.15f * (f32)(k < 16 ? k : 32 - k) / 16.0f;
++#else
+         scale = ((f - sDraw.start) & 2) ? 1.15f : 1.45f;
++#endif
+         alpha = 0xFF;
+     } else {
+         /* on its way: from a small star at the check's start to nearly full at the window's edge */
 diff --git a/port/src/common/trace_pc.c b/port/src/common/trace_pc.c
 index b5208b28..0758ba33 100644
 --- a/port/src/common/trace_pc.c
@@ -2276,6 +2323,33 @@ index dcb6610b..65134dd2 100644
      GXTexObj obj;
      Mtx mtx;
      f32 a;
+diff --git a/rels/gor/src/unit/unit_lecture_frankli_sac.c b/rels/gor/src/unit/unit_lecture_frankli_sac.c
+index db67a3bf..4efa4d71 100644
+--- a/rels/gor/src/unit/unit_lecture_frankli_sac.c
++++ b/rels/gor/src/unit/unit_lecture_frankli_sac.c
+@@ -301,6 +301,22 @@ static USER_FUNC(spot_square) {
+     point[1] = evtGetFloat(event, args[1]);
+     point[2] = evtGetFloat(event, args[2]);
+     point[3] = evtGetFloat(event, args[3]);
++#ifdef TARGET_PC
++    /* widescreen: with the part of the screen it lights (include/wide_x.h) */
++    if (point[2] < 0.0f) { /* the audience count, at the left edge */
++        const f32 dx = WIDE_HUD_EDGE_DX(0);
++        point[0] += dx;
++        point[2] += dx;
++    } else if (point[0] < 0.0f) { /* the Star Power row */
++        const f32 dx = WIDE_HUD_SP_DX();
++        point[0] += dx;
++        point[2] += dx;
++    } else { /* the BINGO cards, under that row */
++        const f32 dy = WIDE_HUD_BINGO_DY();
++        point[1] -= dy;
++        point[3] -= dy;
++    }
++#endif
+     time = evtGetValue(event, args[4]);
+     wait = evtGetValue(event, args[5]);
+     if (isFirstCall) {
 diff --git a/rels/hei/src/hei_00.c b/rels/hei/src/hei_00.c
 index a43b8894..94513cfb 100644
 --- a/rels/hei/src/hei_00.c
@@ -2420,7 +2494,7 @@ index bf2895ae..ac0fba16 100644
      do {                            \
          f32 _x = (x);               \
 diff --git a/src/driver/animdrv.c b/src/driver/animdrv.c
-index 9b1210f3..efbb77c5 100644
+index 9b1210f3..bf97d88a 100644
 --- a/src/driver/animdrv.c
 +++ b/src/driver/animdrv.c
 @@ -54,6 +54,7 @@ static int portWalkTraceOn(void) {
@@ -2837,7 +2911,7 @@ index 9b1210f3..efbb77c5 100644
                      for (jj = 0; jj < drawCallCount; jj++, drawCall++) {
                          s32 fd2;
                          u16 cnt2;
-@@ -7274,6 +7480,182 @@ static inline f32 _animCamAngle(void) {
+@@ -7274,6 +7480,500 @@ static inline f32 _animCamAngle(void) {
  #endif
  }
  
@@ -2911,16 +2985,320 @@ index 9b1210f3..efbb77c5 100644
 +    }
 +}
 +
-+/* every point of the shape past the same side of the picture */
-+static BOOL planOutside(const AnimPoseShape* shape, const Mtx at, const f32 clip[4], BOOL flat) {
++/* The parts of a character without GX's registers: each part's corners, once each, and its triangles are worked out from the
++ * file the first time and kept; a frame's draw is one message with its matrix, its texture and those corners as the pose has
++ * them now (GXVert.cpp and command_processor.cpp of the console's renderer, MODEL PARTS). $TTYD_NO_PARTS */
++int GXTtydPartOk(void);
++u32* GXTtydPartBegin(u32 nv, u32 ni, const f32* pos, const void* texObj, const f32* tex, u32 slot);
++int GXTtydPartRefused(unsigned slot);
++void GXTtydPartForget(void);
++#define PART_FILES 64
++typedef struct {
++    u16 nv, ni;
++    u16* idx;  /* the triangles; after them each corner's position and normal in their arrays */
++    u32* uvc;  /* each corner's texture coordinates and colour */
++} PartMesh;
++typedef struct {
++    const AnimationPoseData* data;
++    u32 key[12]; /* what the file is (another can come to its place) */
++    s32 draws;
++    PartMesh* parts; /* nv 0: not made yet; 0xFFFF: not for this */
++    u32 used;
++} PartFile;
++static PartFile sPartFiles[PART_FILES];
++static PartFile* sPartFile; /* the pose's being drawn, or NULL */
++static u32 sPartUse;
++static struct {
++    s32 cull;
++    BOOL texgen;
++} sPart;
++unsigned int gPartsSent; /* (the log) */
++
++static void partFileClose(PartFile* f) {
++    s32 i;
++    for (i = 0; i < f->draws; i++) {
++        free(f->parts[i].idx);
++        free(f->parts[i].uvc);
++    }
++    free(f->parts);
++    memset(f, 0, sizeof *f);
++}
++
++static PartFile* partFileOf(const AnimationPoseData* data) {
++    u32 key[12];
++    PartFile* f = NULL;
++    PartFile* old = &sPartFiles[0];
++    s32 i;
++    memset(key, 0, sizeof key);
++    strncpy((char*)key, data->fileName, 24);
++    key[6] = (u32)(uintptr_t)data->draws;
++    key[7] = (u32)(uintptr_t)data->posIndex;
++    key[8] = (u32)(uintptr_t)data->clr0VtxBuffer;
++    key[9] = (u32)(uintptr_t)data->texVtxBuffer;
++    key[10] = (u32)data->shapeCount;
++    key[11] = (u32)data->clr0Num ^ (u32)data->texVtxNum << 16;
++    for (i = 0; i < PART_FILES; i++) {
++        if (sPartFiles[i].data == data) {
++            f = &sPartFiles[i];
++            break;
++        }
++        if (sPartFiles[i].used < old->used) {
++            old = &sPartFiles[i];
++        }
++    }
++    if (f == NULL || memcmp(f->key, key, sizeof key) != 0) {
++        s32 n = 0;
++        if (f == NULL) {
++            f = old;
++        }
++        partFileClose(f);
++        for (i = 0; i < data->shapeCount; i++) {
++            const AnimPoseShape* shape = &data->shapes[i];
++            n = shape->shapeDrawStart + shape->shapeDrawCount > n ? shape->shapeDrawStart + shape->shapeDrawCount : n;
++        }
++        if (n <= 0 || n > 4096 || (f->parts = calloc((size_t)n, sizeof(PartMesh))) == NULL) {
++            return NULL;
++        }
++        f->data = data;
++        f->draws = n;
++        memcpy(f->key, key, sizeof key);
++        if (GXTtydPartRefused((unsigned)(f - sPartFiles))) {
++            GXTtydPartForget(); /* (the last one here was not for this: all are tried again) */
++        }
++    }
++    f->used = ++sPartUse;
++    return f;
++}
++
++static u32 partWord(const void* p, int le) {
++    u32 w;
++    memcpy(&w, p, 4);
++    return le ? w : __builtin_bswap32(w);
++}
++
++static void partMake(PartMesh* m, const AnimationPoseData* data, const AnimPoseShape* shape, const AnimPoseShapeDraw* draw) {
++    const s32 tex = draw->texCount == 1 ? (s8)draw->texArrayIds[0] : -1;
++    const AnimDrawCallEntry* call = &data->drawCalls[draw->firstDrawCall];
++    const u8* clr = (const u8*)data->clr0VtxBuffer + 4 * shape->vtxClr0.first;
++    const u8* uv = tex >= 0 ? (const u8*)(data->texVtxBuffer + 2 * shape->vtxTex[tex].first) : NULL;
++    u16(*v)[4] = NULL; /* position, normal, colour, texture coordinates */
++    s32 corners = 0, i, k, nv = 0, ni = 0;
++    int uvLe = 1;
++    unsigned size;
++    m->nv = 0xFFFF;
++    if (draw->texCount > 1 || (draw->texCount == 1 && (tex < 0 || tex >= 8))) {
++        return;
++    }
++    for (i = 0; i < draw->drawCallCount; i++) {
++        if (call[i].count < 3) {
++            continue;
++        }
++        corners += call[i].count;
++        ni += (call[i].count - 2) * 3;
++    }
++    if (corners <= 0 || corners > 4000 || ni > 3000) {
++        return;
++    }
++    if (uv != NULL) {
++        portGXArrayInfo(uv, &size, &uvLe);
++    }
++    v = malloc((size_t)corners * sizeof *v);
++    m->idx = malloc((size_t)(ni + corners * 2) * sizeof(u16));
++    if (v == NULL || m->idx == NULL) {
++        free(v);
++        free(m->idx);
++        m->idx = NULL;
++        return;
++    }
++    ni = 0;
++    for (i = 0; i < draw->drawCallCount; i++) {
++        const s32 f = call[i].first;
++        u16 first = 0, last = 0;
++        if (call[i].count < 3) {
++            continue;
++        }
++        for (k = 0; k < call[i].count; k++) {
++            u16 c[4];
++            s32 at;
++            c[0] = ANIM_IDX16((u16*)(data->posIndex + (f + draw->firstIdPos + k)) + 1);
++            c[1] = ANIM_IDX16((u16*)(data->nrmIndex + (f + draw->firstIdNrm + k)) + 1);
++            c[2] = ANIM_IDX16((u16*)(data->clr0Index + (f + draw->firstIdClr0 + k)) + 1);
++            c[3] = tex >= 0 ? ANIM_IDX16((u16*)(data->texIndex[tex] + (f + draw->firstIdTex[tex] + k)) + 1) : 0;
++            for (at = 0; at < nv && memcmp(v[at], c, sizeof c) != 0; at++) {
++            }
++            if (at == nv) {
++                memcpy(v[nv++], c, sizeof c);
++            }
++            if (k == 0) {
++                first = (u16)at;
++            } else if (k >= 2) {
++                m->idx[ni++] = first;
++                m->idx[ni++] = last;
++                m->idx[ni++] = (u16)at;
++            }
++            last = (u16)at;
++        }
++    }
++    m->uvc = nv <= 1000 ? malloc((size_t)nv * 12) : NULL;
++    if (m->uvc == NULL) {
++        free(v);
++        free(m->idx);
++        m->idx = NULL;
++        return;
++    }
++    for (i = 0; i < nv; i++) {
++        m->idx[ni + i * 2] = v[i][0];
++        m->idx[ni + i * 2 + 1] = v[i][1];
++        m->uvc[i * 3] = uv != NULL ? partWord(uv + v[i][3] * 8, uvLe) : 0;
++        m->uvc[i * 3 + 1] = uv != NULL ? partWord(uv + v[i][3] * 8 + 4, uvLe) : 0;
++        m->uvc[i * 3 + 2] = partWord(clr + v[i][2] * 4, 0);
++    }
++    free(v);
++    m->ni = (u16)ni;
++    m->nv = (u16)nv;
++}
++
++/* the texture of a draw's one layer, as animSetMaterial_Texture makes it; NULL: that function's (a palette, a letter to turn) */
++static const GXTexObj* partTexture(const AnimPoseShapeDraw* draw, const Mtx view, Mtx texMtx, BOOL* moved) {
++    const AnimationPoseData* data = wp->curPoseData;
++    const AnimTexMtx* entries = wp->curPose->texAnimEntries;
++    const s32 id = draw->texDataIds[0];
++    const AnimTexMtx* anim;
++    const AnimTexBind* bind;
++    const TEXHeader* hdr;
++    TEXDescriptor* desc;
++    s32 bindId, wrapS, wrapT, flags;
++    u32 at, i;
++    if (!ANIM_TEX_ID_OK(data, id)) {
++        return NULL;
++    }
++    bindId = data->texData[id].bindId + entries[id].texBindIdx;
++    if (bindId < 0 || bindId >= data->texBindCount || data->texBinds[bindId].texType != 0) {
++        return NULL;
++    }
++    bind = &data->texBinds[bindId];
++    if (view[0][0] * view[1][1] - view[0][1] * view[1][0] < 0.0f && portEmblemIs((const char*)bind + 0xC)) {
++        return NULL;
++    }
++    desc = TEXGet(*((TEXPalette**)wp->textures[wp->files[wp->curPose->fileId].textureId].handle->data), bind->texId);
++    if (desc->CLUTHeader) {
++        return NULL;
++    }
++    hdr = desc->textureHeader;
++    wrapS = hdr->wrapS;
++    wrapT = hdr->wrapT;
++    flags = data->texData[id].wrapFlags;
++    if (flags >= 0) {
++        wrapS = (flags & 4) ? GX_MIRROR : (flags & 1);
++        wrapT = (flags & 8) ? GX_MIRROR : ((flags >> 1) & 1);
++    }
++    /* (the object animTexObjKeep has: the first draw of a texture goes the long way and leaves it there) */
++    at = ((u32)((uintptr_t)hdr->data >> 5) * 2654435761u ^ (u32)((uintptr_t)hdr >> 2) * 2246822519u) >> (32 - ANIM_TEX_KEEP_BITS);
++    for (i = 0; i < ANIM_TEX_KEEP_WAYS; i++) {
++        AnimTexKept* k = &sAnimTexKept[(at + i) & (ANIM_TEX_KEEP - 1)];
++        if (animTexKeptSame(k, hdr, (const void*)hdr->data, wrapS, wrapT)) {
++            k->used = ++sAnimTexKeptTick;
++            break;
++        }
++    }
++    if (i == ANIM_TEX_KEEP_WAYS) {
++        return NULL;
++    }
++    anim = &entries[id];
++    *moved = anim->rotate != 0.0f || anim->transS != 0.0f || anim->transT != 0.0f || anim->scaleT != 0.0f || anim->scaleS != 1.0f;
++    if (*moved) { /* (as there: the shift is there too when only scaleT is not 0) */
++        Mtx a, b;
++        const BOOL shift = anim->transS != 0.0f || anim->transT != 0.0f || anim->scaleT != 0.0f;
++        PSMTXIdentity(texMtx);
++        if (anim->rotate != 0.0f) {
++            PSMTXTrans(a, 0.5f, 0.5f, 0.0f);
++            PSMTXRotRad(b, 'z', 0.017453292f * (-anim->rotate));
++            PSMTXConcat(a, b, texMtx);
++            PSMTXTrans(a, -0.5f, -0.5f, 0.0f);
++            PSMTXConcat(texMtx, a, texMtx);
++        }
++        if (shift) {
++            PSMTXTrans(a, anim->transS, (1.0f - anim->transT) - anim->scaleT, 0.0f);
++            PSMTXConcat(texMtx, a, texMtx);
++        }
++        if (anim->scaleS != 1.0f || anim->scaleT != 1.0f) {
++            PSMTXScale(a, anim->scaleS, anim->scaleT, 1.0f);
++            PSMTXConcat(texMtx, a, texMtx);
++        }
++    }
++    return &sAnimTexKept[(at + i) & (ANIM_TEX_KEEP - 1)].obj;
++}
++
++/* a part of the pose (at: its place; view: with the camera's), or FALSE: nothing done, renderProc draws it */
++static BOOL partDraw(const AnimPoseShape* shape, const Mtx at, const Mtx view) {
++    AnimationPose* pose = wp->curPose;
++    const AnimationPoseData* data = wp->curPoseData;
++    const Vec* pos = (const Vec*)(wp->useFloatScratch ? (void*)wp->vtxArrayPos : (void*)pose->vtxArrayPos) + shape->vtxPos.first;
++    const Vec* nrm = (const Vec*)(wp->useFloatScratch ? (void*)wp->vtxArrayNrm : (void*)pose->vtxArrayNrm) + shape->vtxNrm.first;
++    const s32 count = shape->shapeDrawCount;
++    const GXTexObj* tex[16];
++    Mtx texMtx[16];
++    BOOL moved[16];
++    s32 i, k;
++    if (count > 16) {
++        return FALSE;
++    }
++    for (i = 0; i < count; i++) {
++        const AnimPoseShapeDraw* draw = &data->draws[shape->shapeDrawStart + i];
++        PartMesh* m = &sPartFile->parts[shape->shapeDrawStart + i];
++        if (draw->texCount != 1 || draw->drawMode < 0 || draw->drawMode > 4) {
++            return FALSE;
++        }
++        if (m->nv == 0) {
++            partMake(m, data, shape, draw);
++        }
++        if (m->nv == 0xFFFF || (tex[i] = partTexture(draw, view, texMtx[i], &moved[i])) == NULL) {
++            return FALSE;
++        }
++    }
++    if (sPart.cull != shape->cullMode) {
++        animSetCullMode(shape->cullMode);
++        sPart.cull = shape->cullMode < 4 ? shape->cullMode : -100; /* (a made model's goes by its matrix) */
++    }
++    for (i = 0; i < count; i++) {
++        AnimPoseShapeDraw* draw = &data->draws[shape->shapeDrawStart + i];
++        const PartMesh* m = &sPartFile->parts[shape->shapeDrawStart + i];
++        const u16* from = m->idx + m->ni;
++        const u32* uvc = m->uvc;
++        u32* o;
++        if (!animMaterialSame(draw)) {
++            const Vec light = {at[0][3], at[1][3], at[2][3]};
++            mapSetMaterialLight(pose->materialLightFlag, light);
++            mapSetMaterialLastStageBlend(pose->materialFlag, pose->materialColor, pose->materialColor2);
++            if (camGetCurPtr() == camGetPtr(CAMERA_3D)) {
++                mapSetMaterialFog();
++            }
++            mapSetMaterialTev(draw->texCount, draw->drawMode, pose->materialFlag, *g_modeling_mtx);
++        }
++        if (!sPart.texgen) {
++            GXSetTexCoordGen2(GX_TEXCOORD0, GX_TG_MTX2x4, GX_TG_TEX0, GX_IDENTITY, GX_FALSE, GX_PTIDENTITY);
++            sPart.texgen = TRUE;
++        }
++        o = GXTtydPartBegin(m->nv, m->ni, &view[0][0], tex[i], moved[i] ? &texMtx[i][0][0] : NULL, (u32)(sPartFile - sPartFiles));
++        for (k = 0; k < m->nv; k++, o += 9, from += 2, uvc += 3) {
++            memcpy(o, &pos[from[0]], 12);
++            memcpy(o + 3, uvc, 12);
++            memcpy(o + 6, &nrm[from[1]], 12);
++        }
++        GXTtydPartBegin(m->nv, m->ni, (const f32*)m->idx, NULL, NULL, 0);
++        gPartsSent++;
++    }
++    return TRUE;
++}
++
++/* every point of the shape past the same side of the picture (m: to the eye) */
++static BOOL planOutside(const AnimPoseShape* shape, const Mtx m, const f32 clip[4], BOOL flat) {
 +    const Vec* v = (const Vec*)(wp->useFloatScratch ? (void*)wp->vtxArrayPos : (void*)wp->curPose->vtxArrayPos) + shape->vtxPos.first;
 +    const Vec* end = v + shape->vtxPos.count;
-+    Mtx m;
 +    u32 all = 15;
 +    if (v == end) {
 +        return FALSE;
 +    }
-+    PSMTXConcat(camGetCurPtr()->view, (MtxPtr)at, m);
 +    for (; v != end; v++) {
 +        const f32 x = m[0][0] * v->x + m[0][1] * v->y + m[0][2] * v->z + m[0][3];
 +        const f32 y = m[1][0] * v->x + m[1][1] * v->y + m[1][2] * v->z + m[1][3];
@@ -2936,8 +3314,9 @@ index 9b1210f3..efbb77c5 100644
 +}
 +
 +static BOOL planDraw(AnimationPose* pose, AnimationPoseData* data, s32 xluStage) {
-+    static int on = -1;
++    static int on = -1, parts;
 +    const s32 poseId = pose - wp->poses;
++    Mtx view;
 +    PosePlan* p;
 +    PosePlan* old;
 +    f32 clip[4];
@@ -2945,6 +3324,7 @@ index 9b1210f3..efbb77c5 100644
 +    s32 i;
 +    if (on < 0) {
 +        on = getenv("TTYD_NO_POSE_PLANS") == NULL && portLean();
++        parts = getenv("TTYD_NO_PARTS") == NULL;
 +        if (on && (sPlans = calloc(PLAN_SLOTS, sizeof(PosePlan))) == NULL) {
 +            on = 0;
 +        }
@@ -2995,6 +3375,12 @@ index 9b1210f3..efbb77c5 100644
 +        return FALSE;
 +    }
 +    flat = GXTtydClip(clip);
++    sPart.cull = -100;
++    sPart.texgen = FALSE;
++    sPartFile = parts && sPoseMat.plain && (u32)pose->disableDraw == 0 && !gPortPaperBox && !gBoxArmed && GXTtydPartOk() ? partFileOf(data) : NULL;
++    if (sPartFile != NULL && GXTtydPartRefused((unsigned)(sPartFile - sPartFiles))) {
++        sPartFile = NULL;
++    }
 +    all = pose->materialColor.a != 0xFF || pose->materialColor2.a != 0xFF; /* (renderProc's condition) */
 +    g_modeling_mtx_lv = 1;
 +    g_modeling_mtx = &g_modeling_mtx_stack[1];
@@ -3003,12 +3389,18 @@ index 9b1210f3..efbb77c5 100644
 +        if (!all && shape->dispMode != wp->currDispMode && !(shape->dispMode == 0 && wp->currDispMode == 2)) {
 +            continue;
 +        }
-+        if (!gPortPaperBox && !gBoxArmed && planOutside(shape, p->at[i], clip, flat)) {
++        PSMTXConcat(camGetCurPtr()->view, p->at[i], view);
++        if (!gPortPaperBox && !gBoxArmed && planOutside(shape, view, clip, flat)) {
 +            gPosePlans[3]++;
 +            continue;
 +        }
 +        gPosePlans[2]++;
 +        PSMTXCopy(p->at[i], *g_modeling_mtx);
++        if (sPartFile != NULL && partDraw(shape, p->at[i], view)) {
++            continue;
++        }
++        sPart.cull = -100;
++        sPart.texgen = FALSE;
 +        renderProc(p->shape[i], xluStage);
 +    }
 +    g_modeling_mtx_lv = 0;
@@ -3020,7 +3412,7 @@ index 9b1210f3..efbb77c5 100644
  /**
   * Draws a pose with matrix for draw stage xluMode (skipped when the animation file has nothing for that stage,
   * or for a field pose in battle and a battle pose on the field):
-@@ -7443,6 +7825,12 @@ void _animPoseDrawMtx(AnimationPose* pose, Mtx matrix, s32 xluMode, f32 rotY, f3
+@@ -7443,6 +8143,12 @@ void _animPoseDrawMtx(AnimationPose* pose, Mtx matrix, s32 xluMode, f32 rotY, f3
      portAnimArrayRange(data->texVtxBuffer, data->texVtxNum * 2 * sizeof(f32));
  #endif
      GXInvalidateVtxCache();
@@ -3033,7 +3425,7 @@ index 9b1210f3..efbb77c5 100644
      dispProc(-1, data->groupCount - 1, keyframeIdx, nextKeyframeIdx, keyframeBlend);
  #ifdef TARGET_PC
      /* Cool Mode: the glasses on the head dispProc kept, in the model's solid stages (1 and 2: flag 2 is
-@@ -7887,7 +8275,7 @@ static void animPaperPoseDispSub(s32 unused, AnimationPose* arg) {
+@@ -7887,7 +8593,7 @@ static void animPaperPoseDispSub(s32 unused, AnimationPose* arg) {
  #endif
      scale *= 25.74f / (d->bboxMax.y - d->bboxMin.y);
      hh = 0.75f * DEMOGetRenderModeObj()->efbHeight;
@@ -3042,7 +3434,7 @@ index 9b1210f3..efbb77c5 100644
      GXClearBoundingBox();
      MTXTrans(m, 0.0f, 0.25f * -(f32)DEMOGetRenderModeObj()->efbHeight - d->bboxMin.y * scale, 0.0f);
      flags = pose->flags;
-@@ -7922,7 +8310,7 @@ static void animPaperPoseDispSub(s32 unused, AnimationPose* arg) {
+@@ -7922,7 +8628,7 @@ static void animPaperPoseDispSub(s32 unused, AnimationPose* arg) {
  #ifdef TARGET_PC
      pose = arg;
  #endif
@@ -3051,7 +3443,7 @@ index 9b1210f3..efbb77c5 100644
      GXReadBoundingBox(&left, &top, &right, &bottom);
  #ifdef TARGET_PC
      {
-@@ -8022,7 +8410,7 @@ static void animPaperPoseDispSub(s32 unused, AnimationPose* arg) {
+@@ -8022,7 +8728,7 @@ static void animPaperPoseDispSub(s32 unused, AnimationPose* arg) {
      pose->paperTexScaleY = (f32)(pose->paperRectBottom - pose->paperRectTop) / (f32)h;
      GXSetTexCopySrc(left, top, w, h);
      GXSetTexCopyDst(w, h, GX_TF_RGB5A3, GX_FALSE);
@@ -3060,7 +3452,7 @@ index 9b1210f3..efbb77c5 100644
  #ifdef TARGET_PC
      if (!pose->paperCapture0) {
          pose->paperCapture1 = 0;
-@@ -8065,13 +8453,13 @@ int portAnimCaptureDraw(int poseId, const char* anim, f32 frame, int mirror, int
+@@ -8065,13 +8771,13 @@ int portAnimCaptureDraw(int poseId, const char* anim, f32 frame, int mirror, int
      pose->materialColor = (GXColor){0xFF, 0xFF, 0xFF, 0xFF};
      pose->materialColor2 = (GXColor){0xFF, 0xFF, 0xFF, 0xFF};
      pose->materialLightFlag = 0;
@@ -3076,7 +3468,7 @@ index 9b1210f3..efbb77c5 100644
      GXReadBoundingBox(&left, &top, &right, &bottom);
      if (portPaperBoxEnd(&l2, &t2, &r2, &b2) && left <= right) {
          left = l2, top = t2, right = r2, bottom = b2;
-@@ -8161,7 +8549,7 @@ void animPoseDisp_MakeExtTexture(const char* group, const char* anim, f32 frame,
+@@ -8161,7 +8867,7 @@ void animPoseDisp_MakeExtTexture(const char* group, const char* anim, f32 frame,
  
      hw = 0.5f * DEMOGetRenderModeObj()->fbWidth;
      hh = 0.75f * DEMOGetRenderModeObj()->efbHeight;
@@ -3085,7 +3477,7 @@ index 9b1210f3..efbb77c5 100644
      GXClearBoundingBox();
      MTXTrans(m, 0.0f, 0.25f * -(f32)DEMOGetRenderModeObj()->efbHeight, 0.0f);
      flags = pose->flags;
-@@ -8179,7 +8567,7 @@ void animPoseDisp_MakeExtTexture(const char* group, const char* anim, f32 frame,
+@@ -8179,7 +8885,7 @@ void animPoseDisp_MakeExtTexture(const char* group, const char* anim, f32 frame,
      pose->materialColor2 = col2;
      pose->flags = flags;
      pose->materialFlag = matFlag;
@@ -3853,7 +4245,7 @@ index 7937ac3c..462ebff7 100644
  					 * pixels); the kept capture samples the same texture */
  					GXAliasCopyTex(buf->address, sh->data->address);
 diff --git a/src/driver/mapdrv.c b/src/driver/mapdrv.c
-index 8171e3b4..cf4de254 100644
+index 8171e3b4..28cb6dc1 100644
 --- a/src/driver/mapdrv.c
 +++ b/src/driver/mapdrv.c
 @@ -1,6 +1,9 @@
@@ -3966,7 +4358,7 @@ index 8171e3b4..cf4de254 100644
      for (j = 0; j < mesh->displayListCount; j++) {
          GXCallDisplayList((void*)mesh->displayLists.packedLists[j].offset, mesh->displayLists.packedLists[j].size);
      }
-@@ -2422,6 +2469,137 @@ u8 portRemakeMapMinAlpha(const MapFileJoint* jt) {
+@@ -2422,6 +2469,140 @@ u8 portRemakeMapMinAlpha(const MapFileJoint* jt) {
      return jt != NULL ? remakeMinAlpha(jt) : 0xFF;
  }
  #endif
@@ -4101,15 +4493,21 @@ index 8171e3b4..cf4de254 100644
 +    *obj = sKept[h].obj;
 +}
 +#endif
++#ifdef TTYD_GX_AURORA
++static BOOL batchedNow(const MapObject* obj);
++#endif
  static void _mapDispMapObj(CameraId cam, MapObject* obj) {
      CameraEntry* camera;
      CameraEntry* cur;
-@@ -2443,6 +2621,12 @@ static void _mapDispMapObj(CameraId cam, MapObject* obj) {
+@@ -2443,6 +2624,15 @@ static void _mapDispMapObj(CameraId cam, MapObject* obj) {
      int remakeUnmark;
      int remakeGc;
  #endif
 +#if defined(TARGET_PC) && defined(TTYD_GX_AURORA)
 +    /* (a part on its own was looked at when it was queued, mapDisp) */
++    if ((obj->flags & MAPOBJ_FLAG_IN_GROUP) && cam == CAMERA_3D && batchedNow(obj)) {
++        return;
++    }
 +    if (((obj->flags & (MAPOBJ_FLAG_GROUP | MAPOBJ_FLAG_IN_GROUP)) || obj->cameraId != CAMERA_3D) && partOutOfView(cam, obj)) {
 +        return;
 +    }
@@ -4117,7 +4515,7 @@ index 8171e3b4..cf4de254 100644
  #ifdef TARGET_PC
      /* tests: the draws that follow named by the part's joint (the lighting log, port/gxlog.h) */
      PORT_GXLOG_NAME(obj->joints != NULL ? obj->joints->name : NULL);
-@@ -2678,9 +2862,16 @@ static void _mapDispMapObj(CameraId cam, MapObject* obj) {
+@@ -2678,9 +2868,16 @@ static void _mapDispMapObj(CameraId cam, MapObject* obj) {
                      portRemakeDeferredGcPart();
                  }
  #endif
@@ -4134,7 +4532,7 @@ index 8171e3b4..cf4de254 100644
              }
  
          } else {
-@@ -2752,10 +2943,10 @@ static void mapDispMapGrp(CameraId cam, MapObject* obj) {
+@@ -2752,10 +2949,10 @@ static void mapDispMapGrp(CameraId cam, MapObject* obj) {
  static void mapDispMapObj_off(CameraId cam, MapObject* obj) {
      u16 left, top, right, bottom;
  
@@ -4147,7 +4545,7 @@ index 8171e3b4..cf4de254 100644
      GXReadBoundingBox(&left, &top, &right, &bottom);
      offscreenAddBoundingBox(obj->offscreenId, left, top, right, bottom);
  }
-@@ -2764,10 +2955,10 @@ static void mapDispMapObj_off(CameraId cam, MapObject* obj) {
+@@ -2764,10 +2961,10 @@ static void mapDispMapObj_off(CameraId cam, MapObject* obj) {
  static void mapDispMapGrp_off(CameraId cam, MapObject* obj) {
      u16 left, top, right, bottom;
  
@@ -4160,7 +4558,7 @@ index 8171e3b4..cf4de254 100644
      GXReadBoundingBox(&left, &top, &right, &bottom);
      offscreenAddBoundingBox(obj->offscreenId, left, top, right, bottom);
  }
-@@ -2860,19 +3051,19 @@ static void _mapDispMapGrp_NoMaterial(CameraId cam, MapObject* obj) {
+@@ -2860,19 +3057,19 @@ static void _mapDispMapGrp_NoMaterial(CameraId cam, MapObject* obj) {
   * draws the object untextured and stores the screen rectangle the GPU reports in obj->screenRect.
   */
  static void mapDispMapObj_bbox(CameraId cam, MapObject* obj) {
@@ -4184,7 +4582,7 @@ index 8171e3b4..cf4de254 100644
      GXReadBoundingBox(&obj->screenRect[0], &obj->screenRect[1], &obj->screenRect[2], &obj->screenRect[3]);
  }
  
-@@ -2897,6 +3088,38 @@ static inline BOOL mapClipTest(Vec* v) {
+@@ -2897,6 +3094,673 @@ static inline BOOL mapClipTest(Vec* v) {
  /* PC widescreen: WIDE_X widens the horizontal limit to the 16:9 view's edge */
  #define MAP_CLIP_IN(v) ((v).z > -1.0f && (v).z < 0.0f && (v).x >= -WIDE_X(1.0f) && (v).x <= WIDE_X(1.0f) && (v).y >= -1.0f && (v).y <= 1.0f)
  
@@ -4220,15 +4618,663 @@ index 8171e3b4..cf4de254 100644
 +}
 +#endif
 +
++#ifdef TTYD_GX_AURORA
++/* MAP BATCHES. A room of Rogueport is two or three hundred parts that never move, each drawn with its material, its matrix and
++ * its polygons again, with some thirty materials between them. The opaque ones that share everything are drawn together: the
++ * material once, and their polygons as one mesh (vita/gx/gx_mesh.c). A second after the room is loaded those that have kept
++ * still are put together; one that moves, hides or changes takes its batch apart, and the rest are together again a second
++ * later. $TTYD_NO_MAP_BATCHES */
++#define BATCH_OBJECTS 2048
++#define BATCH_WAIT 60
++#define BATCH_FLAGS (MAPOBJ_FLAG_BBOX_CULL | MAPOBJ_FLAG_IN_GROUP | MAPOBJ_FLAG_DISPLAY_LIST | MAPOBJ_FLAG_NO_BLEND | \
++                     MAPOBJ_FLAG_NO_BLEND2 | MAPOBJ_FLAG_ANIM_MTX | MAPOBJ_FLAG_DEPTH_BIAS | MAPOBJ_FLAG_NO_FOG | \
++                     MAPOBJ_FLAG_TRANSFORM_MTX | MAPOBJ_FLAG_NO_COLOR_STAGE)
++#define BATCH_ALIKE (BATCH_FLAGS & ~(MAPOBJ_FLAG_BBOX_CULL | MAPOBJ_FLAG_IN_GROUP | MAPOBJ_FLAG_ANIM_MTX | MAPOBJ_FLAG_TRANSFORM_MTX))
++BOOL portGxMerge(const void* key, const MapFileMesh* const* meshes, const Mtx* const* places, s32 count);
++void portGxMerged(const void* key);
++void portGxUnmerge(void);
++typedef struct {
++    MapObject* obj;
++    MapObject* root; /* of its group, or NULL */
++    Mtx at;
++    u32 flags;
++    u32 seen;  /* the frame its batch was last drawn for it (0: never) */
++    u16 still; /* frames */
++    u16 moves; /* times it did not keep still: enough and it is left alone */
++    s16 bias;  /* its place among its sisters (MAPOBJ_FLAG_DEPTH_BIAS) */
++    u8 in;     /* is in the batches now */
++    u8 level;  /* it lies on parts of the levels below, in one plane, and is the one seen: drawn after them */
++} BatchObject;
++typedef struct {
++    s32 first, count; /* in sParts */
++    s32 mode, level;
++    BOOL merged;
++} MapBatch;
++typedef struct {
++    BatchObject* o;
++    s32 part, batch;
++} BatchPart;
++static BatchObject* sBatchObjects;
++static s32 sBatchObjectCount;
++static BatchPart* sParts;
++static MapBatch* sBatches[32]; /* (each making's own: its places are the merged meshes' names until the room goes) */
++static s32 sBatchCount, sBatchMakings;
++static unsigned sBatchGen, sBatchFrame, sBatchWait;
++unsigned int gMapBatches[4]; /* batches drawn, the parts in them, batches of one mesh, makings (the log) */
++
++static MapObject* batchRoot(MapObject* obj) {
++    while (obj->parent != NULL && (obj->flags & MAPOBJ_FLAG_IN_GROUP)) {
++        obj = obj->parent;
++    }
++    return obj;
++}
++
++/* could it be drawn with others now */
++static BOOL batchable(const BatchObject* o) {
++    const MapObject* obj = o->obj;
++    s32 i;
++    if (!(obj->flags & MAPOBJ_FLAG_DISPLAY_LIST) || (obj->flags & ~(BATCH_FLAGS | MAPOBJ_FLAG_MTX_DIRTY)) || obj->cameraId != CAMERA_3D ||
++        obj->blendMode > 1 || obj->joints->partCount < 1 || obj->joints->partCount > 8 || obj->joints->drawMode->cullMode == 2) {
++        return FALSE;
++    }
++    if (o->root != NULL && (!(o->root->flags & MAPOBJ_FLAG_GROUP) || o->root->cameraId != CAMERA_3D ||
++                            (o->root->flags & (MAPOBJ_FLAG_HIDE | MAPOBJ_FLAG_DISABLE | MAPOBJ_FLAG_OFFSCREEN | MAPOBJ_FLAG_BBOX |
++                                               MAPOBJ_FLAG_IN_GROUP | MAPOBJ_FLAG_COLOR_ALPHA)))) {
++        return FALSE;
++    }
++    for (i = 0; i < obj->joints->partCount; i++) {
++        if (mapObjIsTranslucent(obj->flags, obj->color, obj->joints->parts[i].material->blendColor)) {
++            return FALSE;
++        }
++    }
++    return TRUE;
++}
++
++static BOOL batchAlike(const BatchPart* a, const BatchPart* b) {
++    const MapObject *x = a->o->obj, *y = b->o->obj;
++    const MapFileMesh *m = x->joints->parts[a->part].mesh, *n = y->joints->parts[b->part].mesh;
++    return x->joints->parts[a->part].material == y->joints->parts[b->part].material && x->groupIndex == y->groupIndex &&
++           (x->flags & BATCH_ALIKE) == (y->flags & BATCH_ALIKE) && x->blendMode == y->blendMode && a->o->bias == b->o->bias &&
++           x->joints->drawMode->cullMode == y->joints->drawMode->cullMode && m->vcdTable == n->vcdTable &&
++           m->elementMask == n->elementMask && x->displayListSize[a->part] == y->displayListSize[b->part] &&
++           memcmp(x->displayList[a->part], y->displayList[b->part], x->displayListSize[a->part]) == 0;
++}
++
++/* Two parts in one plane that overlap (a scrawl on a wall, a wall of light and shade over another): the one drawn last is the
++ * one seen, and that is the farther one (dispEntry). Batches are drawn first of all, by levels: what is seen over another part
++ * goes a level above it. All of a room's triangles, by plane, then side by side along the plane. */
++typedef struct {
++    f32 at[3][2]; /* along the plane's two axes */
++    s16 obj;
++    s16 back; /* it faces the other way */
++} BatchTri;
++#define BATCH_PAIRS 4096
++static s16 sPairs[BATCH_PAIRS][2];
++static s8 sPairOver[BATCH_PAIRS]; /* 1: the first is the one seen, -1: the second, 0: neither for sure */
++static s32 sPairCount;
++typedef struct {
++    u32 key; /* its plane */
++    f32 lo;  /* where it starts along the first axis */
++    s32 tri;
++} BatchTriKey;
++static BatchTri* sTris;
++static BatchTriKey* sTriKeys;
++static s32 sTriCount, sTriRoom;
++
++static int batchTriOrder(const void* a, const void* b) {
++    const BatchTriKey *x = a, *y = b;
++    if (x->key != y->key) {
++        return x->key < y->key ? -1 : 1;
++    }
++    return x->lo < y->lo ? -1 : x->lo > y->lo;
++}
++
++static void batchTri(s32 obj, const f32 v[3][3]) {
++    f32 n[3], u[3], w[3], len, d;
++    s32 i, big = 0, a, b, copies;
++    BOOL back;
++    for (i = 0; i < 3; i++) {
++        u[i] = v[1][i] - v[0][i];
++        w[i] = v[2][i] - v[0][i];
++    }
++    n[0] = u[1] * w[2] - u[2] * w[1];
++    n[1] = u[2] * w[0] - u[0] * w[2];
++    n[2] = u[0] * w[1] - u[1] * w[0];
++    len = n[0] * n[0] + n[1] * n[1] + n[2] * n[2];
++    if (!(len > 1e-6f)) {
++        return;
++    }
++    for (i = 1; i < 3; i++) {
++        big = n[i] * n[i] > n[big] * n[big] ? i : big;
++    }
++    back = n[big] < 0.0f;
++    len = (back ? -1.0f : 1.0f) / sqrtf(len);
++    n[0] *= len, n[1] *= len, n[2] *= len;
++    d = n[0] * v[0][0] + n[1] * v[0][1] + n[2] * v[0][2];
++    a = big == 0 ? 1 : 0;
++    b = big == 2 ? 1 : 2;
++    copies = 1;
++    for (i = 0; i < copies && sTriCount < sTriRoom; i++) {
++        BatchTriKey* key = &sTriKeys[sTriCount];
++        BatchTri* t = &sTris[sTriCount];
++        const f32 cell = d * 1.0f + 0.37f;
++        const s32 c = (s32)floorf(cell);
++        const f32 part = cell - c;
++        s32 k, dc = c;
++        if (i == 0 && (part < 0.2f || part > 0.8f)) {
++            copies = 2; /* (at the edge of its cell: in the next one too) */
++        }
++        if (i == 1) {
++            dc = part < 0.2f ? c - 1 : c + 1;
++        }
++        key->key = ((u32)(s32)floorf(n[0] * 20.37f + 0.5137f) * 73856093u) ^ ((u32)(s32)floorf(n[1] * 20.37f + 0.5137f) * 19349663u) ^
++                 ((u32)(s32)floorf(n[2] * 20.37f + 0.5137f) * 83492791u) ^ ((u32)dc * 2654435761u);
++        t->obj = (s16)obj;
++        t->back = back;
++        for (k = 0; k < 3; k++) {
++            t->at[k][0] = v[k][a];
++            t->at[k][1] = v[k][b];
++        }
++        key->lo = v[0][a] < v[1][a] ? v[0][a] : v[1][a];
++        key->lo = v[2][a] < key->lo ? v[2][a] : key->lo;
++        key->tri = sTriCount++;
++    }
++}
++
++/* do they share more than an edge: no side of either has the other all outside it, by a twentieth of a unit */
++static BOOL batchTrisCross(const BatchTri* x, const BatchTri* y) {
++    s32 turn, i, k;
++    for (turn = 0; turn < 2; turn++) {
++        const BatchTri *p = turn ? y : x, *q = turn ? x : y;
++        for (i = 0; i < 3; i++) {
++            const f32 *a = p->at[i], *b = p->at[(i + 1) % 3], *c = p->at[(i + 2) % 3];
++            f32 nx = b[1] - a[1], ny = a[0] - b[0], in, len = sqrtf(nx * nx + ny * ny);
++            BOOL out = TRUE;
++            if (len < 1e-4f) {
++                continue;
++            }
++            in = nx * (c[0] - a[0]) + ny * (c[1] - a[1]);
++            len = in < 0.0f ? -len : len;
++            for (k = 0; k < 3 && out; k++) {
++                out = (nx * (q->at[k][0] - a[0]) + ny * (q->at[k][1] - a[1])) / len < 0.05f;
++            }
++            if (out) {
++                return FALSE;
++            }
++        }
++    }
++    return TRUE;
++}
++
++static void batchObjectTris(s32 index) {
++    const MapObject* obj = sBatchObjects[index].obj;
++    s32 i, j, k;
++    for (i = 0; i < obj->joints->partCount; i++) {
++        const MapFileMesh* mesh = obj->joints->parts[i].mesh;
++        const u8* data = (const u8*)mesh->vcdTable->positions->data;
++        const f32 unit = 1.0f / (f32)(1 << mesh->vcdTable->posFrac);
++        s32 stride = 2 + 2; /* (the position's place, the normal's) */
++        for (k = 2; k < 12; k++) {
++            stride += (mesh->elementMask & (1u << k)) ? 2 : 0;
++        }
++        for (j = 0; j < mesh->displayListCount; j++) {
++            const u8* p = (const u8*)mesh->displayLists.packedLists[j].offset;
++            const u8* end = p + mesh->displayLists.packedLists[j].size;
++            while (p + 3 <= end) {
++                const u8 cmd = *p;
++                s32 n, v;
++                f32 at[3][3];
++                if (cmd == 0) {
++                    p++;
++                    continue;
++                }
++                if (cmd != 0x80 && cmd != 0x90 && cmd != 0x98 && cmd != 0xA0) {
++                    break;
++                }
++                n = p[1] << 8 | p[2];
++                p += 3;
++                if (p + n * stride > end) {
++                    break;
++                }
++                for (v = 0; v < n; v++, p += stride) {
++                    const s16* raw = (const s16*)(data + (p[0] << 8 | p[1]) * 6);
++                    f32 q[3], w[3];
++                    for (k = 0; k < 3; k++) {
++                        q[k] = (f32)(s16)portBE16(&raw[k]) * unit;
++                    }
++                    for (k = 0; k < 3; k++) {
++                        w[k] = obj->modelWorldMtx[k][0] * q[0] + obj->modelWorldMtx[k][1] * q[1] + obj->modelWorldMtx[k][2] * q[2] +
++                               obj->modelWorldMtx[k][3];
++                    }
++                    switch (cmd) {
++                        case 0x90:
++                            memcpy(at[v % 3], w, sizeof w);
++                            if (v % 3 == 2) {
++                                batchTri(index, at);
++                            }
++                            break;
++                        case 0x98:
++                            memcpy(at[v % 3], w, sizeof w);
++                            if (v >= 2) {
++                                batchTri(index, at);
++                            }
++                            break;
++                        default: /* a fan; four corners are one of two triangles */
++                            k = cmd == 0x80 ? v % 4 : v;
++                            if (k < 2) {
++                                memcpy(at[k], w, sizeof w);
++                            } else {
++                                memcpy(at[2], w, sizeof w);
++                                batchTri(index, at);
++                                memcpy(at[1], w, sizeof w);
++                            }
++                            break;
++                    }
++                }
++            }
++        }
++    }
++}
++
++static BOOL batchOpaque(const MapObject* obj) {
++    return obj->joints->partCount >= 1 && obj->joints->partCount <= 8 && obj->blendMode <= 1 && !(obj->flags & MAPOBJ_FLAG_DISABLE);
++}
++
++/* (each two parts once; the same for a part and one alike in a batch: no matter which is seen) */
++static u32 sPairSeen[2048];
++static BOOL batchPair(s32 a, s32 b) {
++    const u32 key = a < b ? (u32)a << 16 | (u32)b : (u32)b << 16 | (u32)a;
++    u32 h = key * 2654435761u >> 21, n;
++    for (n = 0; n < 2048; n++, h = (h + 1) & 2047) {
++        if (sPairSeen[h] == key + 1) {
++            return FALSE;
++        }
++        if (sPairSeen[h] == 0) {
++            const BatchPart p = {&sBatchObjects[a], 0, 0}, q = {&sBatchObjects[b], 0, 0};
++            sPairSeen[h] = key + 1;
++            return p.o->obj->joints->partCount != 1 || q.o->obj->joints->partCount != 1 || !batchable(p.o) || !batchable(q.o) ||
++                   !batchAlike(&p, &q);
++        }
++    }
++    return TRUE;
++}
++
++/* how far down the frame a part is drawn (mapDisp, dispEntry) */
++static f32 batchOrderOf(const BatchObject* o) {
++    const MapObject* shown = o->root != NULL ? o->root : o->obj;
++    const f32(*view)[4] = (const f32(*)[4])camGetPtr(CAMERA_3D)->view;
++    Vec c;
++    PSMTXMultVec((MtxPtr)shown->modelWorldMtx, (Vec*)&shown->center, &c);
++    return (shown->blendMode == 1 ? 1e6f : 0.0f) - (view[2][0] * c.x + view[2][1] * c.y + view[2][2] * c.z + view[2][3]);
++}
++/* who is seen of each two, by today's camera; TRUE: it is another than it was, with one of them in a batch */
++static BOOL batchesOver(void) {
++    BOOL turned = FALSE;
++    s32 i;
++    for (i = 0; i < sPairCount; i++) {
++        const BatchObject *a = &sBatchObjects[sPairs[i][0]], *b = &sBatchObjects[sPairs[i][1]];
++        const f32 x = batchOrderOf(a), y = batchOrderOf(b);
++        const s8 over = x > y ? 1 : x < y ? -1 : 0; /* (0: sisters of a group, the order of the file) */
++        if (over != sPairOver[i]) {
++            sPairOver[i] = over;
++            turned |= a->in | b->in;
++        }
++    }
++    return turned;
++}
++
++static void batchesApart(void);
++/* the levels; what can't be drawn in its turn goes out */
++static void batchLevels(void) {
++    s32 i, turn;
++    BOOL again = TRUE;
++    for (i = 0; i < sBatchObjectCount; i++) {
++        sBatchObjects[i].level = 0;
++    }
++    for (turn = 0; again && turn < 64; turn++) {
++        again = FALSE;
++        for (i = 0; i < sPairCount; i++) {
++            const s32 w = sPairOver[i] < 0;
++            BatchObject *over = &sBatchObjects[sPairs[i][w]], *under = &sBatchObjects[sPairs[i][!w]];
++            s32 at; /* the pass the one under is drawn in */
++            if (!over->in && (sPairOver[i] != 0 || !under->in)) {
++                continue;
++            }
++            at = under->in ? under->obj->blendMode : under->root != NULL ? under->root->blendMode : under->obj->blendMode;
++            if (sPairOver[i] != 0 && over->obj->blendMode > at) {
++                continue;
++            }
++            if (sPairOver[i] == 0) {
++                over->in = under->in = 0;
++                again = TRUE;
++            } else if (over->obj->blendMode < at || !under->in || under->level >= 40) {
++                over->in = 0;
++                again = TRUE;
++            } else if (over->level <= under->level) {
++                over->level = under->level + 1;
++                again = TRUE;
++            }
++        }
++    }
++    if (again) {
++        batchesApart();
++    }
++}
++
++static void batchesLook(void) { /* which parts lie on another */
++    s32 i, j;
++    sTriRoom = 65000;
++    sTriCount = 0;
++    sPairCount = 0;
++    memset(sPairSeen, 0, sizeof sPairSeen);
++    sTris = malloc((size_t)sTriRoom * (sizeof *sTris + sizeof *sTriKeys));
++    sTriKeys = (BatchTriKey*)(sTris + sTriRoom);
++    for (i = 0; sTris != NULL && i < sBatchObjectCount; i++) {
++        if (batchOpaque(sBatchObjects[i].obj)) {
++            batchObjectTris(i);
++        }
++    }
++    if (sTris == NULL || sTriCount >= sTriRoom) {
++        for (i = 0; i < sBatchObjectCount; i++) {
++            sBatchObjects[i].moves = 100; /* (too much to look at: no batches here) */
++        }
++        free(sTris);
++        return;
++    }
++    qsort(sTriKeys, (size_t)sTriCount, sizeof *sTriKeys, batchTriOrder);
++    for (i = 0; i < sTriCount; i++) {
++        const BatchTriKey* k = &sTriKeys[i];
++        const BatchTri* x = &sTris[k->tri];
++        f32 hi = x->at[0][0] > x->at[1][0] ? x->at[0][0] : x->at[1][0];
++        BatchObject* a = &sBatchObjects[x->obj];
++        hi = x->at[2][0] > hi ? x->at[2][0] : hi;
++        for (j = i + 1; j < sTriCount && sTriKeys[j].key == k->key && sTriKeys[j].lo < hi - 0.05f; j++) {
++            const BatchTri* y = &sTris[sTriKeys[j].tri];
++            BatchObject* b = &sBatchObjects[y->obj];
++            if (a == b || (i > 0 && sPairCount > 0 && sPairs[sPairCount - 1][0] == x->obj && sPairs[sPairCount - 1][1] == y->obj) ||
++                (x->back != y->back && a->obj->joints->drawMode->cullMode < 2 && b->obj->joints->drawMode->cullMode < 2) ||
++                (a->obj->blendMode != b->obj->blendMode && !((a->obj->flags | b->obj->flags) & MAPOBJ_FLAG_IN_GROUP)) ||
++                ((a->obj->flags & b->obj->flags & MAPOBJ_FLAG_DEPTH_BIAS) && a->bias != b->bias) || !batchTrisCross(x, y)) {
++                continue;
++            }
++            if (batchPair(x->obj, y->obj) && sPairCount < BATCH_PAIRS) {
++                sPairs[sPairCount][0] = x->obj;
++                sPairs[sPairCount++][1] = y->obj;
++            }
++        }
++    }
++    free(sTris);
++    printf("[mesh] %d parts of the map, %d triangles, %d parts on another\n", (int)sBatchObjectCount, (int)sTriCount, (int)sPairCount);
++}
++
++static void batchesApart(void) {
++    s32 i;
++    for (i = 0; i < sBatchObjectCount; i++) {
++        sBatchObjects[i].in = 0;
++    }
++    sBatchCount = 0;
++}
++
++static void batchesMake(void) {
++    static BatchPart sorted[BATCH_OBJECTS];
++    static const MapFileMesh* meshes[512];
++    static const Mtx* places[512];
++    s32 i, j, n = 0, out = 0, with;
++    MapBatch* b;
++    batchesApart();
++    batchesOver();
++    if (sBatchMakings >= (s32)(sizeof sBatches / sizeof sBatches[0])) {
++        return;
++    }
++    if (sBatchMakings != 0) {
++        portGxUnmerge();
++    }
++    for (i = 0; i < sBatchObjectCount; i++) {
++        BatchObject* o = &sBatchObjects[i];
++        if (o->moves < 3 && o->still >= BATCH_WAIT / 2 && batchable(o) && n + o->obj->joints->partCount <= BATCH_OBJECTS) {
++            o->in = 1;
++            for (j = 0; j < o->obj->joints->partCount; j++) {
++                sorted[n].o = o;
++                sorted[n].part = j;
++                sorted[n++].batch = -1;
++            }
++        }
++    }
++    batchLevels();
++    for (i = 0; i < n; i++) {
++        if (!sorted[i].o->in || sorted[i].batch >= 0) {
++            continue;
++        }
++        sorted[i].batch = out;
++        with = 1;
++        for (j = i + 1; j < n && with < 512; j++) {
++            if (sorted[j].o->in && sorted[j].batch < 0 && sorted[j].o->level == sorted[i].o->level && batchAlike(&sorted[i], &sorted[j])) {
++                sorted[j].batch = out;
++                with++;
++            }
++        }
++        out++;
++    }
++    if (out == 0 || (b = calloc((size_t)out, sizeof *b)) == NULL) {
++        batchesApart();
++        return;
++    }
++    sBatches[sBatchMakings++] = b;
++    sBatchCount = out;
++    for (i = 0, j = 0; i < out; i++) {
++        s32 k, count;
++        b[i].first = j;
++        for (k = 0; k < n; k++) {
++            if (sorted[k].o->in && sorted[k].batch == i) {
++                sParts[j++] = sorted[k];
++            }
++        }
++        b[i].count = count = j - b[i].first;
++        b[i].mode = sParts[b[i].first].o->obj->blendMode;
++        for (k = 0; k < count; k++) {
++            const BatchPart* p = &sParts[b[i].first + k];
++            meshes[k] = p->o->obj->joints->parts[p->part].mesh;
++            places[k] = &p->o->at;
++        }
++        b[i].level = sParts[b[i].first].o->level;
++        b[i].merged = portGxMerge(&b[i], meshes, places, count);
++    }
++    gMapBatches[3]++;
++    {
++        s32 moving = 0, other = 0;
++        for (i = 0; i < sBatchObjectCount; i++) {
++            const BatchObject* o = &sBatchObjects[i];
++            moving += o->still < BATCH_WAIT / 2;
++            other += o->still >= BATCH_WAIT / 2 && !batchable(o);
++        }
++        printf("[mesh] %d parts of the map in %d batches; %d moving, %d of another kind\n", (int)j, (int)out, (int)moving, (int)other);
++    }
++}
++
++static void mapDispBatch(CameraId cam, void* param) {
++    const MapBatch* b = param;
++    CameraEntry* camera = camGetPtr(cam);
++    const BatchPart* p = &sParts[b->first];
++    MapObject* obj = p->o->obj;
++    MapFileMesh* mesh = obj->joints->parts[p->part].mesh;
++    MapMaterial* material = obj->joints->parts[p->part].material;
++    GXCullMode cull;
++    Mtx mtx;
++    s32 i;
++    current_mp = obj;
++    if (obj->flags & MAPOBJ_FLAG_DEPTH_BIAS) { /* (as _mapDispMapObj) */
++        f32 proj[7];
++        const f32 scale = 0.01f * p->o->bias;
++        f32 d = 1.0f;
++        GXGetProjectionv(proj);
++        d = (d * (camera->far + camera->near)) * (d + scale);
++        proj[5] *= 1.0f + ((scale * (((-2.0f) * camera->far) * camera->near)) / d);
++        GXSetProjectionv(proj);
++    }
++    GXLoadPosMtxImm(camera->view, 0);
++    GXSetCurrentMtx(0);
++    GXGetCullMode(&cull);
++    if (cull != culling[obj->joints->drawMode->cullMode]) {
++        GXSetCullMode(culling[obj->joints->drawMode->cullMode]);
++    }
++    mapSetObjFog(obj);
++    mapSetTextureMatrix(material);
++    mapSetMaterialLastStageBlend(obj->flags, obj->color, material->blendColor);
++    mapSetPolygonVtxDescOnce(obj, mesh);
++    GXCallDisplayList(obj->displayList[p->part], obj->displayListSize[p->part]);
++    if (b->merged) {
++        portGxMerged(b);
++    } else {
++        for (i = 0; i < b->count; i++, p++) {
++            PSMTXConcat(camera->view, p->o->at, mtx);
++            GXLoadPosMtxImm(mtx, 0);
++            callPackedLists(p->o->obj->joints->parts[p->part].mesh);
++        }
++    }
++    sVtxSet.epoch = aurora_ttyd_vtx_epoch;
++    if (obj->flags & MAPOBJ_FLAG_DEPTH_BIAS) {
++        GXSetProjection(camera->projection, camera->projType);
++    }
++}
++
++static int batchOrder(const void* a, const void* b) {
++    const MapObject *x = ((const BatchObject*)a)->obj, *y = ((const BatchObject*)b)->obj;
++    return x < y ? -1 : x > y;
++}
++
++/* each frame, once the matrices are this frame's */
++static void batchesFrame(void) {
++    static int on = -1;
++    MapWork* wp = &mapWork[activeGroup];
++    s32 i, k;
++    BOOL ok = TRUE;
++    if (on < 0) {
++        on = getenv("TTYD_NO_MAP_BATCHES") == NULL && portLean();
++        if (on) {
++            sBatchObjects = calloc(BATCH_OBJECTS, sizeof *sBatchObjects);
++            sParts = calloc(BATCH_OBJECTS, sizeof *sParts);
++            on = sBatchObjects != NULL && sParts != NULL;
++        }
++    }
++    if (!on) {
++        return;
++    }
++    sBatchFrame++;
++    if (sBatchGen != gPortGxMapGen) { /* another room */
++        sBatchGen = gPortGxMapGen;
++        sBatchObjectCount = sBatchCount = 0;
++        for (i = 0; i < sBatchMakings; i++) {
++            free(sBatches[i]);
++        }
++        sBatchMakings = 0;
++        sBatchWait = BATCH_WAIT;
++        if (activeGroup != 0) {
++            return;
++        }
++        for (i = 0; i < wp->entries[0].count; i++) {
++            MapEntry* entry = &wp->entries[i];
++            for (k = 0; k < entry->numJoints && sBatchObjectCount < BATCH_OBJECTS; k++) {
++                BatchObject* o = &sBatchObjects[sBatchObjectCount];
++                MapObject* obj = &entry->objects[k];
++                const MapFileJoint* joint;
++                if (obj->joints == NULL || obj->joints->partCount < 1) {
++                    continue;
++                }
++                memset(o, 0, sizeof *o);
++                o->obj = obj;
++                o->root = (obj->flags & MAPOBJ_FLAG_IN_GROUP) ? batchRoot(obj) : NULL;
++                if (obj->flags & MAPOBJ_FLAG_DEPTH_BIAS) {
++                    for (joint = obj->joints; joint->prev; joint = joint->prev) {
++                        o->bias++;
++                    }
++                }
++                sBatchObjectCount++;
++            }
++        }
++        qsort(sBatchObjects, (size_t)sBatchObjectCount, sizeof *sBatchObjects, batchOrder);
++        batchesLook();
++        return;
++    }
++    if (activeGroup != 0) {
++        return;
++    }
++    for (i = 0; i < sBatchObjectCount; i++) {
++        BatchObject* o = &sBatchObjects[i];
++        const BOOL same = memcmp(o->at, o->obj->modelWorldMtx, sizeof(Mtx)) == 0 && o->flags == o->obj->flags;
++        if (!same) {
++            memcpy(o->at, o->obj->modelWorldMtx, sizeof(Mtx));
++            o->flags = o->obj->flags;
++            o->still = 0;
++        } else if (o->still < 0xFFFF) {
++            o->still++;
++        }
++        if (o->in && (!same || !batchable(o))) {
++            o->moves++;
++            ok = FALSE;
++        }
++    }
++    if (sBatchCount != 0 && sBatchFrame % 16 == 0 && batchesOver()) {
++        ok = FALSE;
++    }
++    if (!ok) {
++        batchesApart();
++        sBatchWait = BATCH_WAIT;
++    }
++    if (sBatchWait != 0 && --sBatchWait == 0) {
++        batchesMake();
++    }
++    for (i = 0; i < sBatchCount; i++) {
++        MapBatch* b = &sBatches[sBatchMakings - 1][i];
++        dispEntry(CAMERA_3D, (f32)-b->level, b->mode, mapDispBatch, b); /* (the nearest places: the first of their pass) */
++        gMapBatches[0]++;
++        gMapBatches[1] += b->count;
++        gMapBatches[2] += b->merged != 0;
++        for (k = 0; k < b->count; k++) {
++            sParts[b->first + k].o->seen = sBatchFrame;
++        }
++    }
++}
++
++/* drawn with others this frame */
++static BOOL batchedNow(const MapObject* obj) {
++    s32 lo = 0, hi = sBatchObjectCount;
++    if (sBatchCount == 0) {
++        return FALSE;
++    }
++    while (lo < hi) { /* (batchOrder) */
++        const s32 mid = (lo + hi) / 2;
++        if (sBatchObjects[mid].obj < obj) {
++            lo = mid + 1;
++        } else {
++            hi = mid;
++        }
++    }
++    return lo < sBatchObjectCount && sBatchObjects[lo].obj == obj && sBatchObjects[lo].seen == sBatchFrame;
++}
++#endif
++
  /**
   * Per-frame map draw from mariost: recalculates the object matrices, skips hidden, empty,
   * group-member and fully transparent objects and those whose bounding box is out of view,
-@@ -2951,10 +3174,20 @@ void mapDisp(void) {
+@@ -2929,6 +3793,12 @@ void mapDisp(void) {
+             PSMTXScale(scale, 10.0f, 10.0f, 10.0f);
+             mapReCalcMatrix(entry->rootMapObj, scale, 0);
+         }
++#ifdef TTYD_GX_AURORA
++    }
++    batchesFrame();
++    entry = wp->entries;
++    for (i = 0; i < wp->entries[0].count; entry++, i++) {
++#endif
+         obj = entry->objects;
+         for (j = 0; j < entry->numJoints; j++, obj++) {
+             if (obj->flags & MAPOBJ_FLAG_DISABLE)
+@@ -2951,10 +3821,20 @@ void mapDisp(void) {
                  continue;
              if (!(obj->flags & MAPOBJ_FLAG_NO_BLEND2) && (entry->flags & MAPENT_FLAG_BLEND2) && entry->blend2.a == 0)
                  continue;
 +#if defined(TARGET_PC) && defined(TTYD_GX_AURORA)
-+            if (obj->cameraId == CAMERA_3D && !(obj->flags & MAPOBJ_FLAG_GROUP) && partOutOfView(CAMERA_3D, obj)) {
++            if (batchedNow(obj) || (obj->cameraId == CAMERA_3D && !(obj->flags & MAPOBJ_FLAG_GROUP) && partOutOfView(CAMERA_3D, obj))) {
 +                continue;
 +            }
 +#endif
@@ -4244,7 +5290,7 @@ index 8171e3b4..cf4de254 100644
                  // the eight bounding-box corners, unrolled: the first one inside the view skips to `vis`
                  v.x = joint->bboxMax.x;
                  v.y = joint->bboxMax.y;
-@@ -3014,6 +3247,7 @@ void mapDisp(void) {
+@@ -3014,6 +3894,7 @@ void mapDisp(void) {
                  PSMTX44MultVec(camera->projection, &v, &v);
                  if (MAP_CLIP_IN(v))
                      goto vis;
@@ -4252,7 +5298,7 @@ index 8171e3b4..cf4de254 100644
  #ifdef TARGET_PC
                  /* split screen: what the other players' view sees is drawn too (port/split_screen.h) */
                  if (portSplitScreenSeesBox(mtx, &joint->bboxMin, &joint->bboxMax))
-@@ -3063,7 +3297,7 @@ void mapDisp(void) {
+@@ -3063,7 +3944,7 @@ void mapDisp(void) {
  #ifdef TARGET_PC
      portRemakeMapDisp(); /* Remake maps: the remake room, when it stands in for this one */
  #endif
@@ -4261,7 +5307,7 @@ index 8171e3b4..cf4de254 100644
      portWideMapDrawn(); /* widescreen: the bars per camera angle (port/src/aurora/widescreen_aurora.c) */
  #endif
  }
-@@ -4148,7 +4382,11 @@ static void mapSetMaterial(MapObject* obj, void* material) {
+@@ -4148,7 +5029,11 @@ static void mapSetMaterial(MapObject* obj, void* material) {
      for (i = mat->samplerCount - 1; i >= 0; i--) {
          sampler = mat->samplers[i];
          wp = mapGetWork();
@@ -4273,7 +5319,7 @@ index 8171e3b4..cf4de254 100644
          desc = TEXGet(wp->entries[obj->groupIndex].tpl, k);
          if (desc->textureHeader->minLOD == desc->textureHeader->maxLOD) {
              mip = GX_FALSE;
-@@ -4159,6 +4397,9 @@ static void mapSetMaterial(MapObject* obj, void* material) {
+@@ -4159,6 +5044,9 @@ static void mapSetMaterial(MapObject* obj, void* material) {
                       (GXTexWrapMode)texwrap_tbl[sampler->wrapS], (GXTexWrapMode)texwrap_tbl[sampler->wrapT],
                       mip);
          GXInitTexObjLOD(&texObj, GX_LINEAR, GX_LINEAR, desc->textureHeader->minLOD, desc->textureHeader->maxLOD, desc->textureHeader->LODBias, GX_FALSE, desc->textureHeader->edgeLODEnable, GX_ANISO_1);
@@ -4283,7 +5329,7 @@ index 8171e3b4..cf4de254 100644
          GXLoadTexObj(&texObj, (GXTexMapID)texIdx);
          texIdx++;
      }
-@@ -4412,6 +4653,10 @@ static void mapSetPolygon(MapObject* obj, MapFileMesh* mesh) {
+@@ -4412,6 +5300,10 @@ static void mapSetPolygon(MapObject* obj, MapFileMesh* mesh) {
              GXSetVtxAttrFmt(GX_VTXFMT0, GX_VA_TEX0 + i, GX_TEX_ST, GX_S16, (u8)wp->entries[obj->groupIndex].vcdTable->texFrac[i]);
              GXSetArray(GX_VA_TEX0 + i, mesh->vcdTable->texCoords[i]->data, 4);
          }
@@ -4294,7 +5340,7 @@ index 8171e3b4..cf4de254 100644
          for (i = 0; i < mesh->displayListCount; i++) {
              GXCallDisplayList((void*)mesh->displayLists.packedLists[i].offset, mesh->displayLists.packedLists[i].size);
          }
-@@ -4524,6 +4769,21 @@ MapFileJoint* mapSearchDmdJoint(MapFileJoint* joint, const char* name) {
+@@ -4524,6 +5416,21 @@ MapFileJoint* mapSearchDmdJoint(MapFileJoint* joint, const char* name) {
      return mapSearchDmdJointSub2(joint, name, "|");
  }
  
@@ -4316,7 +5362,7 @@ index 8171e3b4..cf4de254 100644
  /**
   * The map object of the active group whose joint is called name, or NULL;
   * the lookup behind the map object script helpers.
-@@ -4534,20 +4794,58 @@ MapObject* mapGetMapObj(const char* name) { // 1:1
+@@ -4534,20 +5441,58 @@ MapObject* mapGetMapObj(const char* name) { // 1:1
      int j;
      int i;
      MapObject* object;

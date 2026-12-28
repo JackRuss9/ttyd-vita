@@ -112,6 +112,7 @@ extern "C" void portGxReport(char* out, size_t size, unsigned frames) {
 #endif
 // native draws (and their quads) and the ones drawn as always, by reason (command_processor.cpp vita_native_immediate)
 extern "C" unsigned GXTtydFastModels();
+extern "C" unsigned gPartsSent, gMapBatches[4]; // animdrv.c, mapdrv.c
 extern "C" unsigned gPosePlans[4]; // animdrv.c: walks kept, made, parts drawn, parts outside the picture
 extern "C" int aurora_ttyd_fast_models;
 extern "C" void portGxNativeReport(char* out, size_t size, unsigned frames) {
@@ -209,7 +210,8 @@ extern "C" void portGxFrameEnd(void) {
                c[2] / 60.0, c[3] / 60, c[4] / 60.0, c[5] / 60, c[6] / 60);
         char native[300];
         portGxNativeReport(native, sizeof native, 60);
-        printf("[stats] %s; plans %u kept %u made, parts %u and %u outside\n", native, gPosePlans[0], gPosePlans[1], gPosePlans[2], gPosePlans[3]);
+        printf("[stats] %s; plans %u kept %u made, parts %u (%u sent whole) and %u outside; map batches %u of %u parts\n", native, gPosePlans[0], gPosePlans[1], gPosePlans[2], gPartsSent, gPosePlans[3], gMapBatches[0], gMapBatches[1]);
+        gPartsSent = gMapBatches[0] = gMapBatches[1] = gMapBatches[2] = 0;
         gPosePlans[0] = gPosePlans[1] = gPosePlans[2] = gPosePlans[3] = 0;
         for (int i = 0; i < 8; ++i) c[i] = 0;
     }

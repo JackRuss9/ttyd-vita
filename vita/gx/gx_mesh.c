@@ -162,3 +162,59 @@ void portGxMesh(const MapFileMesh* mesh) {
         send(first, bytes, mesh->elementMask, mesh->vcdTable);
     }
 }
+
+/* Parts of a map that stand still, with one material, as one mesh in the world's space (mapdrv.c, MAP BATCHES). meshes with
+ * their places in the world; FALSE: draw them one by one. key is the batch's name. */
+#ifdef __vita__
+int aurora_ttyd_merge_shapes(const void* owner, const void* key, const void* const* lists, const f32 (*worlds)[12], u32 count);
+void aurora_ttyd_draw_merged(const void* key);
+void aurora_ttyd_unmerge_shapes(void);
+#endif
+BOOL portGxMerge(const void* key, const MapFileMesh* const* meshes, const Mtx* const* places, s32 count) {
+#ifdef __vita__
+    enum { MOST = 512 };
+    static const void* lists[MOST];
+    static f32 worlds[MOST][12];
+    s32 i, n = 0;
+    if (sOn < 0) {
+        sOn = getenv("TTYD_NO_MESHES") == NULL;
+    }
+    if (!sOn) {
+        return FALSE;
+    }
+    for (i = 0; i < count; i++) {
+        const PackedDisplayList* l = meshes[i]->displayLists.packedLists;
+        const s32 packed = meshes[i]->displayListCount;
+        s32 j = 0;
+        while (j < packed) { /* (cut as portGxMesh does) */
+            const u8* first = (const u8*)l[j].offset;
+            u32 bytes = l[j].size;
+            for (j++; j < packed && (const u8*)l[j].offset == first + bytes && bytes < 0x40000; j++) {
+                bytes += l[j].size;
+            }
+            if (n >= MOST) {
+                return FALSE;
+            }
+            keep(first, bytes, meshes[i]->elementMask, meshes[i]->vcdTable);
+            lists[n] = first;
+            memcpy(worlds[n++], *places[i], sizeof(Mtx));
+        }
+    }
+    return aurora_ttyd_merge_shapes(&kOwner, key, lists, (const f32(*)[12])worlds, (u32)n);
+#else
+    (void)key, (void)meshes, (void)places, (void)count;
+    return FALSE;
+#endif
+}
+void portGxMerged(const void* key) {
+#ifdef __vita__
+    aurora_ttyd_draw_merged(key);
+#else
+    (void)key;
+#endif
+}
+void portGxUnmerge(void) { /* (they are made anew) */
+#ifdef __vita__
+    aurora_ttyd_unmerge_shapes();
+#endif
+}
