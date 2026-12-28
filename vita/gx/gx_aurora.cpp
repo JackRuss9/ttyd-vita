@@ -111,10 +111,13 @@ extern "C" void portGxReport(char* out, size_t size, unsigned frames) {
 }
 #endif
 // native draws (and their quads) and the ones drawn as always, by reason (command_processor.cpp vita_native_immediate)
+extern "C" unsigned GXTtydFastModels();
+extern "C" unsigned gPosePlans[4]; // animdrv.c: walks kept, made, parts drawn, parts outside the picture
+extern "C" int aurora_ttyd_fast_models;
 extern "C" void portGxNativeReport(char* out, size_t size, unsigned frames) {
     uint32_t n[25];
     GXVitaAutoImmediateStats(n);
-    int len = snprintf(out, size, "native draws %u of %u quads, %u not:", n[0] / (frames ? frames : 1), n[2] / (frames ? frames : 1), n[1] / (frames ? frames : 1));
+    int len = snprintf(out, size, "native draws %u (%u quick) of %u quads, %u not:", n[0] / (frames ? frames : 1), GXTtydFastModels() / (frames ? frames : 1), n[2] / (frames ? frames : 1), n[1] / (frames ? frames : 1));
     for (int r = 0; r < 20; ++r) {
         const uint32_t c = r < 16 ? n[3 + r] : n[21 + r - 16];
         if (c != 0 && len > 0 && size_t(len) < size)
@@ -169,6 +172,8 @@ extern "C" int portGxStart(int argc, char** argv) {
 #endif
     // characters, pictures and letters as native draws (a native draw is a short message to the renderer's thread)
     aurora_ttyd_auto_end = getenv("TTYD_NO_NATIVE_DRAWS") == nullptr;
+    // ...and what they share worked out once
+    aurora_ttyd_fast_models = getenv("TTYD_NO_FAST_MODELS") == nullptr;
     if (const char* wide = getenv("TTYD_WIDESCREEN"); wide != nullptr && wide[0] == '1')
         aurora_VILockAspectRatio(1778, 1000); // (made of that size from the start; then widescreen_aurora.c)
     const AuroraInfo info = aurora_initialize(argc, argv, &config);
@@ -204,7 +209,8 @@ extern "C" void portGxFrameEnd(void) {
                c[2] / 60.0, c[3] / 60, c[4] / 60.0, c[5] / 60, c[6] / 60);
         char native[300];
         portGxNativeReport(native, sizeof native, 60);
-        printf("[stats] %s\n", native);
+        printf("[stats] %s; plans %u kept %u made, parts %u and %u outside\n", native, gPosePlans[0], gPosePlans[1], gPosePlans[2], gPosePlans[3]);
+        gPosePlans[0] = gPosePlans[1] = gPosePlans[2] = gPosePlans[3] = 0;
         for (int i = 0; i < 8; ++i) c[i] = 0;
     }
     // $TTYD_GX_SHOTS=N: every Nth frame as a picture (PC, to look at it)

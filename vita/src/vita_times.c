@@ -11,8 +11,9 @@
 #define PLAIN(X)                                                                                                          \
     X(marioStMain) X(marioStDisp) X(animMain) X(battleMain) X(camMain) X(mapMain) X(hitMain) X(evtmgrMain) X(mapDisp)      \
     X(marioMain) X(mobjMain) X(npcMain) X(fadeMain) X(lightMain) X(itemMain) X(caseMain) X(iconMain) X(extMain) X(winMain) \
-    X(statusWinMain) X(effMain) X(shadowMain) X(windowMain) X(portGxFrameEnd) X(portGxFrameBegin) X(portGxDrain)
-#define OTHER(X) X(animPoseDrawMtx) X(hitCheckVecFilter) X(GXCallDisplayList) X(GXLoadTexObj) X(portGxMesh)
+    X(statusWinMain) X(effMain) X(shadowMain) X(windowMain) X(portGxFrameEnd) X(portGxFrameBegin) X(portGxDrain) \
+    X(portGxSettle)
+#define OTHER(X) X(animPoseDrawMtx) X(hitCheckVecFilter) X(GXCallDisplayList) X(GXLoadTexObj) X(portGxMesh) X(animPoseMain)
 #define ID(name) Z_##name,
 #define NAME(name) #name,
 enum { Z_REST, PLAIN(ID) OTHER(ID) ZONES };
@@ -56,6 +57,18 @@ void __wrap_GXLoadTexObj(const void* obj, int id) { MARK(GXLoadTexObj, __real_GX
 void __real_portGxMesh(const void* mesh);
 void __wrap_portGxMesh(const void* mesh) { MARK(portGxMesh, __real_portGxMesh(mesh)); }
 
+void __real_animPoseMain(s32 poseId);
+void __wrap_animPoseMain(s32 poseId) { MARK(animPoseMain, __real_animPoseMain(poseId)); }
+
+/* what of marioStDisp is no zone of its own, by the draw function (as its distance from portVitaTimes: tools/disp_names.py) */
+extern void* volatile gPortDispNow;
+#define FNS 64
+static struct {
+    void* fn;
+    unsigned n;
+} sFns[FNS];
+void portVitaTimes(unsigned frames);
+
 static int sampler(SceSize size, void* arg) {
     (void)size;
     (void)arg;
@@ -64,6 +77,16 @@ static int sampler(SceSize size, void* arg) {
         sGame[game < ZONES ? game : 0]++;
         sWork[work < WORKER ? work : 0]++;
         sTaken++;
+        if (game == Z_marioStDisp) {
+            void* fn = gPortDispNow;
+            int i;
+            for (i = 0; i < FNS && sFns[i].n != 0 && sFns[i].fn != fn; i++) {
+            }
+            if (i < FNS) {
+                sFns[i].fn = fn;
+                sFns[i].n++;
+            }
+        }
         sceKernelDelayThread(930); /* (no divisor of a frame) */
     }
     return 0;
@@ -99,9 +122,23 @@ void portVitaTimes(unsigned frames) { /* every 5 s, by the log's thread */
         const float each = (float)(now - sSince) / sTaken / frames;
         print("game", sGame, kNames, ZONES, each);
         print("renderer", sWork, kWorker, WORKER, each);
+        printf("[vita] marioStDisp by function:");
+        for (int k = 0; k < 10; k++) {
+            int best = 0;
+            for (int i = 1; i < FNS; i++) {
+                best = sFns[i].n > sFns[best].n ? i : best;
+            }
+            if (sFns[best].n == 0) {
+                break;
+            }
+            printf(" %d:%u", sFns[best].fn != NULL ? (int)((char*)sFns[best].fn - (char*)portVitaTimes) : 0, (unsigned)(sFns[best].n * each));
+            sFns[best].n = 0;
+        }
+        printf("\n");
     }
     memset(sGame, 0, sizeof sGame);
     memset(sWork, 0, sizeof sWork);
+    memset(sFns, 0, sizeof sFns);
     sTaken = 0;
     sSince = now;
 }

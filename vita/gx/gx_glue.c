@@ -60,3 +60,5 @@ void GXLoadTexObjPreLoaded(GXTexObj* o, GXTexRegion* r, GXTexMapID id) { (void)r
 /* what widescreen_aurora.c asks of parts of Aurora's build that are not here */
 int portTheatreFrameMattes(const float in[2], const float out[2], const int on[2]) { (void)in, (void)out, (void)on; return 0; }
 int portMarioHouseInside(void) { return 0; }
+
+void* volatile gPortDispNow; /* dispdrv.c: the draw function running now (vita_times.c) */

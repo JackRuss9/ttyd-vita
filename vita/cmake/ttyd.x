@@ -540,6 +540,7 @@ SECTIONS
   /* Start of the Read Write Data region.  */
   /* Adjust the address for the data segment.  We want to adjust up to
      the same address within the page on the next page up.  */
+  . = . + 0x2000; /* room for the tables vita-elf-create puts after this segment */
   . = DATA_SEGMENT_ALIGN (0x10000, 0x10000);
   /* Vita load segments require 64 KiB alignment and optional headroom for SCE metadata */
   . += DEFINED(__sce_headroom) ? __sce_headroom : 0;

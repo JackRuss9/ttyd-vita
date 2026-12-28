@@ -51,7 +51,7 @@ static const int kRun[] = {100, 125, 150};
 #define NUM(a) (int)(sizeof(a) / sizeof((a)[0]))
 
 enum { S_AUTOSAVE, S_FRAMESKIP, S_MUSIC, S_SCREEN, S_FPS, S_NOTICE, S_SKIP, S_SOUNDS, S_TEXT, S_BASIC,
-       A_HITS = S_BASIC, A_TEXTURES, A_MESHES, A_MATERIALS, A_NATIVE, A_PARALLEL, A_EXTRAS, A_SOUND, A_TRIM, A_THREADS, S_COUNT };
+       A_COPIES = S_BASIC, A_CHARS, A_HITS, A_TEXTURES, A_MESHES, A_MATERIALS, A_NATIVE, A_PARALLEL, A_EXTRAS, A_SOUND, A_TRIM, A_THREADS, S_COUNT };
 static Item sSettings[S_COUNT] = {
     {"autosave", "AUTOSAVE", kSteps, kSave, 5, 0},
     {"frame_skip", "FRAME SKIP (GAME SPEED)", kSteps, kSkip, 3, 0},
@@ -63,6 +63,8 @@ static Item sSettings[S_COUNT] = {
     {"sfx_volume", "SOUND VOLUME", kPercent, NULL, 11, 100},
     {"text_speed", "TEXT SPEED", kSteps, kText, 4, 0},
     /* advanced */
+    {"copy_overlap", "COPIES WITHOUT WAITING (NEXT START)", ONOFF, 1},
+    {"fast_characters", "FAST CHARACTERS (NEXT START)", ONOFF, 1},
     {"fast_collisions", "FAST COLLISIONS (NEXT START)", ONOFF, 1},
     {"fast_textures", "FAST TEXTURES (NEXT START)", ONOFF, 1},
     {"map_meshes", "MAP MESHES IN GPU MEMORY (NEXT START)", ONOFF, 1},
@@ -447,6 +449,13 @@ void portVitaMenuStart(void) {
     setenv("TTYD_SHOW_FPS", sSettings[S_FPS].value ? "1" : "0", 1);
     setenv("TTYD_SKIP_INTRO", sSettings[S_SKIP].value ? "1" : "0", 1);
     setenv("TTYD_WIDESCREEN", sSettings[S_SCREEN].value ? "1" : "0", 1);
+    if (!sSettings[A_COPIES].value) {
+        setenv("TTYD_NO_COPY_OVERLAP", "1", 1);
+    }
+    if (!sSettings[A_CHARS].value) {
+        setenv("TTYD_NO_FAST_MODELS", "1", 1);
+        setenv("TTYD_NO_POSE_PLANS", "1", 1);
+    }
     if (!sSettings[A_HITS].value) {
         setenv("TTYD_NO_HIT_TABLE", "1", 1);
     }

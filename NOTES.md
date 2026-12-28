@@ -131,6 +131,28 @@
   las colisiones salían casi el doble de caras y lo demás igual.
 - Colisiones: 16 esferas por paso, no 4 (traer un resultado de NEON a la CPU cuesta unos 20 ciclos). 800.000 rayos en ARM, 0 diferencias.
 
+## Prueba 11 en consola
+Mediana de fps / ms de procesador del juego / ms del hilo del renderizador: gor_01 18/54,6/54,1; gor_02 28/34/34; gor_00 30/31/30; tik_00 30/32/30;
+tik_04 35/27/25; tik_05 35/27/29; nok_00 34/29/24; hei_01 41; hei_13 42; tik_01 49; hei_00 51; gor_10 51. Espera a la gráfica: 0,2-1,1 ms.
+- En Villa Viciosa manda el renderizador: cada pieza de personaje le costaba unos 70 us (283 piezas en la plaza).
+- Las caídas a 8-20 fps (avión, tubo, entrar en combate): `portPaperBox` de Paper Cut, que mide el contorno de la captura dibujándola por
+  programa: 36 ms por captura, hasta 3 por fotograma.
+- hei_00, gor_10, tik_15: `smartAlloc` espera a que todo lo enviado esté dibujado, una vez por fotograma, al pedir memoria para una copia.
+
+## Cambios de la prueba 12
+- `vita_fast_model` (command_processor.cpp): las piezas de personaje reutilizan luz, colores, mezcla y textura mientras no cambie el estado del
+  que dependen (`s_tevGen`, `s_chanGen`, `s_rasterGen`). Vértices en el orden del procesador. FAST CHARACTERS; contador "quick".
+- `planDraw` (animdrv.c): el recorrido de articulaciones de cada pose se guarda mientras no se mueva, y no se dibujan las piezas que quedan fuera
+  de la imagen (23 % en la plaza, 72 % en hei_00). Mismo interruptor; contadores "walks" y "outside".
+- `portPaperBox`: se recuerdan las 16 últimas figuras, cada textura con su contorno ya medido y solo se miran los extremos: 800 us a 1-200 us (x64),
+  mismas cajas que el original en más de 4.000 capturas.
+- `smartAllocCopy` (memory.c): la memoria en la que solo escribe una copia de la imagen no espera. COPIES WITHOUT WAITING.
+- Título en 16:9: el cielo y la hierba siguen en espejo, y a la altura de los personajes la franja libre del borde, ensanchada.
+- Registro: `portGxSettle` y `animPoseMain` aparte, y `marioStDisp` por función de dibujo (`scripts/disp_names.py`).
+- Imagen con y sin cada cambio: idéntica en 12 mapas y en el prólogo con combate (37 capturas cada vez).
+- `ttyd.x`: hueco de 8 KB tras el código; sin él vita-elf-create fallaba según el tamaño.
+- Lógica y dibujo a la vez: no. El dibujo lee poses, cámara, mapa y efectos que la lógica cambia, y las NPC se animan mientras se dibujan.
+
 ## Siguiente
-1. Ver en consola lo que ganan las pruebas 7 y 11; después, lo que quede de `marioStDisp` y `animPoseDrawMtx`.
+1. Ver en consola lo que gana la prueba 12; después, lo que quede de `marioStDisp` y `animPoseDrawMtx`.
 2. Estados guardados, imágenes de LiveArea, programas USA y JPN.

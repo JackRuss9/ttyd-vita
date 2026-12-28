@@ -126,6 +126,22 @@ index d57312b9..9c4714c1 100644
 +        include(${TTYD_VITA_DIR}/cmake/gx-pc.cmake)
 +    endif()
 +endif()
+diff --git a/include/memory.h b/include/memory.h
+index 10c53600..84a5ca8b 100644
+--- a/include/memory.h
++++ b/include/memory.h
+@@ -73,6 +73,11 @@ void smartReInit(void);
+ void smartAutoFree(s32 group);
+ void smartFree(smartEntry* entry);
+ smartEntry* smartAlloc(u32 size, u8 type);
++#ifdef TTYD_GX_AURORA
++smartEntry* smartAllocCopy(u32 size, u8 type); /* for a copy of the picture: only the graphics side writes in it */
++#else
++#define smartAllocCopy smartAlloc
++#endif
+ GXTexObj* smartTexObj(GXTexObj* obj, void** image_ptr);
+ 
+ void L_smartReInit(void);
 diff --git a/libs/dolsdk2004/include/dolphin/vi/vitypes.h b/libs/dolsdk2004/include/dolphin/vi/vitypes.h
 index dd388ab3..5ac63078 100644
 --- a/libs/dolsdk2004/include/dolphin/vi/vitypes.h
@@ -1026,6 +1042,480 @@ index 2e3180d1..24f507ea 100644
      AnimationPose* src;
      AnimationPose* dst;
      const char* anim;
+diff --git a/port/src/common/paper_box_pc.c b/port/src/common/paper_box_pc.c
+index 8d6913a3..24ef417f 100644
+--- a/port/src/common/paper_box_pc.c
++++ b/port/src/common/paper_box_pc.c
+@@ -4,6 +4,9 @@
+  * (PM_S_3C) and the lying one (PM_S_3A) land where the GameCube draws them,
+  * at the same size, half under the pillow. */
+ #include <stddef.h>
++#include <stdint.h>
++#include <stdlib.h>
++#include <string.h>
+ #include <dolphin/types.h>
+ #include <dolphin/gx.h>
+ #include <math.h>
+@@ -19,7 +22,12 @@ static int sLeft, sTop, sRight, sBottom;
+ #define MAX_FAN 64
+ #define ALPHA_REF 0x80 /* the capture's GXSetAlphaCompare(GX_GEQUAL, 0x80, ...) */
+ 
++static int sKeptCount;
++static u32 sHash[2];
++static void measure(void);
+ void portPaperBoxBegin(void) {
++    sKeptCount = 0;
++    sHash[0] = 2166136261u, sHash[1] = 0;
+     gPortPaperBox = 1;
+     sUnknown = 0;
+     sAny = 0;
+@@ -33,6 +41,9 @@ void portPaperBoxUnknown(void) {
+ 
+ int portPaperBoxEnd(u16* left, u16* top, u16* right, u16* bottom) {
+     gPortPaperBox = 0;
++    if (!sUnknown && sKeptCount != 0) {
++        measure();
++    }
+     if (sUnknown || !sAny) {
+         return 0;
+     }
+@@ -252,7 +263,16 @@ int portBoxTexelAlpha(const PortBoxTex* t, int x, int y) {
+     return texelAlpha(t, x, y);
+ }
+ 
++/* (a call for each corner of each pixel otherwise; and the Vita's processor does not divide whole numbers) */
++static inline int floorInt(f32 x) {
++    const int i = (int)x;
++    return i - (x < (f32)i);
++}
++
+ static int wrapCoord(int c, int size, int mode) {
++    if (c >= 0 && c < size) {
++        return c;
++    }
+     if (mode == GX_REPEAT) {
+         c %= size;
+         return c < 0 ? c + size : c;
+@@ -268,29 +288,31 @@ static int wrapCoord(int c, int size, int mode) {
+     return c < 0 ? 0 : (c >= size ? size - 1 : c);
+ }
+ 
+-static int sampleAlpha(const PortBoxTex* t, f32 s, f32 tt) {
++#define AT(x, y) (decoded != NULL ? decoded[(y) * t->width + (x)] : texelAlpha(t, x, y))
++static int sampleAlpha(const PortBoxTex* t, const u8* decoded, f32 s, f32 tt) {
+     f32 u, v, fu, fv;
+     int x0, y0, x1, y1;
+     f32 a;
+     if (t->linear) {
+         u = s * (f32)t->width - 0.5f;
+         v = tt * (f32)t->height - 0.5f;
+-        x0 = (int)floorf(u);
+-        y0 = (int)floorf(v);
++        x0 = floorInt(u);
++        y0 = floorInt(v);
+         fu = u - (f32)x0;
+         fv = v - (f32)y0;
+         x1 = wrapCoord(x0 + 1, t->width, t->wrapS);
+         y1 = wrapCoord(y0 + 1, t->height, t->wrapT);
+         x0 = wrapCoord(x0, t->width, t->wrapS);
+         y0 = wrapCoord(y0, t->height, t->wrapT);
+-        a = (1.0f - fv) * ((1.0f - fu) * (f32)texelAlpha(t, x0, y0) + fu * (f32)texelAlpha(t, x1, y0)) +
+-            fv * ((1.0f - fu) * (f32)texelAlpha(t, x0, y1) + fu * (f32)texelAlpha(t, x1, y1));
++        a = (1.0f - fv) * ((1.0f - fu) * (f32)AT(x0, y0) + fu * (f32)AT(x1, y0)) +
++            fv * ((1.0f - fu) * (f32)AT(x0, y1) + fu * (f32)AT(x1, y1));
+         return (int)(a + 0.5f);
+     }
+-    x0 = wrapCoord((int)floorf(s * (f32)t->width), t->width, t->wrapS);
+-    y0 = wrapCoord((int)floorf(tt * (f32)t->height), t->height, t->wrapT);
+-    return texelAlpha(t, x0, y0);
++    x0 = wrapCoord(floorInt(s * (f32)t->width), t->width, t->wrapS);
++    y0 = wrapCoord(floorInt(tt * (f32)t->height), t->height, t->wrapT);
++    return AT(x0, y0);
+ }
++#undef AT
+ 
+ /* ---- the fan, rasterized ---- */
+ 
+@@ -308,54 +330,342 @@ static void addPixel(int x, int y) {
+     if (y > sBottom) sBottom = y;
+ }
+ 
++/* whether the triangle's pixel at px, py passes: the same sums as before, for the pixels that can change the box */
++typedef struct {
++    const Corner *c0, *c1, *c2;
++    const PortBoxTex* tex;
++    f32 d;
++    const u8* alpha; /* its texture's, decoded; or NULL */
++    const s16* row; /* its texture's outline, and the texel at a pixel (flatOn) */
++    f32 u0, ux, uy, v0, vx, vy;
++} Tri;
++static int pixelPasses(const Tri* q, int px, int py) {
++    const Corner *c0 = q->c0, *c1 = q->c1, *c2 = q->c2;
++    const f32 cy = (f32)py + 0.5f, cx = (f32)px + 0.5f;
++    f32 l0, l1, l2, iw, a;
++    l0 = ((c1->y - c2->y) * (cx - c2->x) + (c2->x - c1->x) * (cy - c2->y)) / q->d;
++    l1 = ((c2->y - c0->y) * (cx - c2->x) + (c0->x - c2->x) * (cy - c2->y)) / q->d;
++    l2 = 1.0f - l0 - l1;
++    if (l0 < 0.0f || l1 < 0.0f || l2 < 0.0f) {
++        return 0;
++    }
++    iw = l0 * c0->iw + l1 * c1->iw + l2 * c2->iw;
++    if (!(iw > 0.0f)) {
++        return 0;
++    }
++    a = (l0 * c0->a + l1 * c1->a + l2 * c2->a) / iw;
++    if (a + 0.5f < (f32)ALPHA_REF) {
++        return 0; /* (the texture only takes from it) */
++    }
++    if (q->tex != NULL && q->tex->hasTex) {
++        const f32 s = (l0 * c0->s + l1 * c1->s + l2 * c2->s) / iw;
++        const f32 t = (l0 * c0->t + l1 * c1->t + l2 * c2->t) / iw;
++        a = a * (f32)sampleAlpha(q->tex, q->alpha, s, t) / 255.0f;
++    }
++    return a + 0.5f >= (f32)ALPHA_REF;
++}
++
++/* where each row of a texture has something to see: a drawing is mostly margin, and each capture looked through it */
++typedef struct {
++    const u8* data;
++    const u8* tlut;
++    u32 first[2];
++    int width, height, format;
++    u8* alpha; /* the alpha of each texel, for the smaller ones */
++    s16* row; /* first and last texel that can pass, two for each row (first > last: none) */
++} Outline;
++static const Outline* outlineOf(const PortBoxTex* t) {
++    static Outline sOutline[128];
++    static unsigned char sNext[32];
++    static u32 sAlphaKept;
++    const u32 h = ((u32)(uintptr_t)t->data >> 5) * 2654435761u >> 27;
++    Outline* o = &sOutline[h * 4];
++    u32 first[2];
++    int i, x, y;
++    if (t->data == NULL || t->width <= 0 || t->height <= 0 || t->width > 1024 || t->height > 1024) {
++        return NULL;
++    }
++    memcpy(first, t->data, sizeof(first));
++    for (i = 0; i < 4; i++, o++) {
++        if (o->data == t->data && o->tlut == t->tlut && o->width == t->width && o->height == t->height &&
++            o->format == t->format && o->first[0] == first[0] && o->first[1] == first[1]) {
++            return o;
++        }
++    }
++    o = &sOutline[h * 4 + (sNext[h]++ & 3)];
++    free(o->row);
++    sAlphaKept -= o->alpha != NULL ? (u32)(o->width * o->height) : 0;
++    free(o->alpha);
++    memset(o, 0, sizeof(*o));
++    o->row = malloc(sizeof(s16) * 2 * (size_t)t->height);
++    if (o->row == NULL) {
++        return NULL;
++    }
++    for (y = 0; y < t->height; y++) {
++        for (x = 0; x < t->width && texelAlpha(t, x, y) < ALPHA_REF - 1; x++) {
++        }
++        o->row[2 * y] = (s16)x;
++        o->row[2 * y + 1] = -1;
++        if (x < t->width) {
++            for (i = t->width - 1; i > x && texelAlpha(t, i, y) < ALPHA_REF - 1; i--) {
++            }
++            o->row[2 * y + 1] = (s16)i;
++        }
++    }
++    if (t->width * t->height <= 256 * 256 && sAlphaKept < 2048 * 1024 &&
++        (o->alpha = malloc((size_t)(t->width * t->height))) != NULL) {
++        sAlphaKept += (u32)(t->width * t->height);
++        for (y = 0; y < t->height; y++) {
++            for (x = 0; x < t->width; x++) {
++                o->alpha[y * t->width + x] = (u8)texelAlpha(t, x, y);
++            }
++        }
++    }
++    o->data = t->data, o->tlut = t->tlut, o->width = t->width, o->height = t->height, o->format = t->format;
++    o->first[0] = first[0], o->first[1] = first[1];
++    return o;
++}
++/* s and t along a row, when the triangle has no perspective and stays inside its texture */
++static int flatOn(Tri* q) {
++    const Corner *a = q->c0, *b = q->c1, *c = q->c2;
++    const PortBoxTex* t = q->tex;
++    const f32 e = 0.0001f;
++    const Outline* o;
++    f32 s0, s1, s2, t0, t1, t2;
++    q->alpha = NULL;
++    if (t == NULL || !t->hasTex || a->iw != b->iw || a->iw != c->iw) {
++        return 0;
++    }
++    s0 = a->s / a->iw, s1 = b->s / a->iw, s2 = c->s / a->iw;
++    t0 = a->t / a->iw, t1 = b->t / a->iw, t2 = c->t / a->iw;
++    if (fminf(s0, fminf(s1, s2)) < -e || fmaxf(s0, fmaxf(s1, s2)) > 1.0f + e || fminf(t0, fminf(t1, t2)) < -e ||
++        fmaxf(t0, fmaxf(t1, t2)) > 1.0f + e || (o = outlineOf(t)) == NULL) {
++        return 0;
++    }
++    q->row = o->row;
++    q->alpha = o->alpha;
++    q->ux = ((b->y - c->y) * (s0 - s2) + (c->y - a->y) * (s1 - s2)) / q->d * (f32)t->width;
++    q->uy = ((c->x - b->x) * (s0 - s2) + (a->x - c->x) * (s1 - s2)) / q->d * (f32)t->width;
++    q->u0 = s2 * (f32)t->width - 0.5f - q->ux * c->x - q->uy * c->y;
++    q->vx = ((b->y - c->y) * (t0 - t2) + (c->y - a->y) * (t1 - t2)) / q->d * (f32)t->height;
++    q->vy = ((c->x - b->x) * (t0 - t2) + (a->x - c->x) * (t1 - t2)) / q->d * (f32)t->height;
++    q->v0 = t2 * (f32)t->height - 0.5f - q->vx * c->x - q->vy * c->y;
++    return 1;
++}
++static void cutToOutline(const Tri* q, int py, int* x0, int* x1) {
++    const PortBoxTex* t = q->tex;
++    const f32 cy = (f32)py + 0.5f, u = q->u0 + q->uy * cy, v = q->v0 + q->vy * cy;
++    const f32 va = v + q->vx * ((f32)*x0 + 0.5f), vb = v + q->vx * ((f32)*x1 + 0.5f);
++    int lo = 0x7FFF, hi = -1, r0 = floorInt(fminf(va, vb)) - 1, r1 = -floorInt(-fmaxf(va, vb)) + 1, i;
++    /* (repeating textures are read across their edges) */
++    const int wrap = (t->wrapS != GX_CLAMP && t->linear) || (t->wrapT != GX_CLAMP && t->linear && (r0 < 0 || r1 >= t->height));
++    if (wrap) {
++        return;
++    }
++    r0 = r0 < 0 ? 0 : r0 >= t->height ? t->height - 1 : r0;
++    r1 = r1 < 0 ? 0 : r1 >= t->height ? t->height - 1 : r1;
++    for (i = r0; i <= r1; i++) {
++        if (q->row[2 * i + 1] >= 0) {
++            lo = q->row[2 * i] < lo ? q->row[2 * i] : lo;
++            hi = q->row[2 * i + 1] > hi ? q->row[2 * i + 1] : hi;
++        }
++    }
++    if (hi < 0) {
++        *x1 = *x0 - 1;
++        return;
++    }
++    if (fabsf(q->ux) > 1e-4f) {
++        const f32 a = ((f32)lo - 1.1f - u) / q->ux - 0.5f, b = ((f32)hi + 1.1f - u) / q->ux - 0.5f;
++        const f32 left = fminf(a, b) - 1.0f, right = fmaxf(a, b) + 1.0f;
++        if (left > (f32)*x0) *x0 = left > (f32)*x1 ? *x1 + 1 : floorInt(left);
++        if (right < (f32)*x1) *x1 = right < (f32)*x0 ? *x0 - 1 : -floorInt(-right);
++    }
++}
++
++/* the row's pixels that can be in the triangle: from its edges, a pixel wider on each side */
++static void rowSpan(const Tri* q, int py, int* x0, int* x1) {
++    const Corner* c[3] = {q->c0, q->c1, q->c2};
++    const f32 cy = (f32)py + 0.5f;
++    f32 lo = 1e9f, hi = -1e9f;
++    int i;
++    for (i = 0; i < 3; i++) {
++        const Corner *a = c[i], *b = c[i == 2 ? 0 : i + 1];
++        const f32 top = fminf(a->y, b->y), bottom = fmaxf(a->y, b->y);
++        f32 xa, xb;
++        if (cy < top - 0.01f || cy > bottom + 0.01f) {
++            continue;
++        }
++        if (bottom - top < 0.05f) { /* (level: all of it) */
++            xa = a->x, xb = b->x;
++        } else {
++            const f32 u = (cy - a->y) / (b->y - a->y);
++            xa = xb = a->x + (b->x - a->x) * u;
++        }
++        lo = fminf(lo, fminf(xa, xb));
++        hi = fmaxf(hi, fmaxf(xa, xb));
++    }
++    if (lo > hi) {
++        *x1 = *x0 - 1;
++        return;
++    }
++    if (floorf(lo) - 2.0f > (f32)*x0) *x0 = floorInt(lo) - 2;
++    if (ceilf(hi) + 1.0f < (f32)*x1) *x1 = -floorInt(-hi) + 1;
++}
++
++/* Only the box is wanted: of each row, the first pixel that passes from the left and from the right, and only where the
++ * box is not yet. (Every pixel of the character used to be tried: 36 ms on a Vita for each capture.) */
+ static void rasterTri(const Corner* c0, const Corner* c1, const Corner* c2, const PortBoxTex* tex, int scL, int scT,
+                       int scR, int scB) {
+-    const f32 d = (c1->y - c2->y) * (c0->x - c2->x) + (c2->x - c1->x) * (c0->y - c2->y);
+-    int x0, x1, y0, y1, px, py;
+-    if (fabsf(d) < 1e-9f) {
++    Tri q;
++    int x0, x1, y0, y1, py, flat;
++    q.c0 = c0, q.c1 = c1, q.c2 = c2, q.tex = tex;
++    q.d = (c1->y - c2->y) * (c0->x - c2->x) + (c2->x - c1->x) * (c0->y - c2->y);
++    if (fabsf(q.d) < 1e-9f) {
+         return;
+     }
+-    x0 = (int)floorf(fminf(c0->x, fminf(c1->x, c2->x)));
+-    x1 = (int)ceilf(fmaxf(c0->x, fmaxf(c1->x, c2->x)));
+-    y0 = (int)floorf(fminf(c0->y, fminf(c1->y, c2->y)));
+-    y1 = (int)ceilf(fmaxf(c0->y, fmaxf(c1->y, c2->y)));
++    x0 = floorInt(fminf(c0->x, fminf(c1->x, c2->x)));
++    x1 = -floorInt(-fmaxf(c0->x, fmaxf(c1->x, c2->x)));
++    y0 = floorInt(fminf(c0->y, fminf(c1->y, c2->y)));
++    y1 = -floorInt(-fmaxf(c0->y, fmaxf(c1->y, c2->y)));
+     if (x0 < scL) x0 = scL;
+     if (y0 < scT) y0 = scT;
+     if (x1 > scR) x1 = scR;
+     if (y1 > scB) y1 = scB;
++    if (sAny && x0 >= sLeft && x1 <= sRight && y0 >= sTop && y1 <= sBottom) {
++        return;
++    }
++    flat = flatOn(&q);
+     for (py = y0; py <= y1; py++) {
+-        const f32 cy = (f32)py + 0.5f;
++        int a = x0, b = x1, px, found = -1;
+         const int inRows = sAny && py >= sTop && py <= sBottom;
+-        for (px = x0; px <= x1; px++) {
+-            const f32 cx = (f32)px + 0.5f;
+-            f32 l0, l1, l2, iw, a;
+-            if (inRows && px >= sLeft && px <= sRight) {
+-                px = sRight; /* inside the box already: nothing to learn here */
+-                continue;
+-            }
+-            l0 = ((c1->y - c2->y) * (cx - c2->x) + (c2->x - c1->x) * (cy - c2->y)) / d;
+-            l1 = ((c2->y - c0->y) * (cx - c2->x) + (c0->x - c2->x) * (cy - c2->y)) / d;
+-            l2 = 1.0f - l0 - l1;
+-            if (l0 < 0.0f || l1 < 0.0f || l2 < 0.0f) {
+-                continue;
++        if (inRows && a >= sLeft && b <= sRight) {
++            continue;
++        }
++        rowSpan(&q, py, &a, &b);
++        if (flat) {
++            cutToOutline(&q, py, &a, &b);
++        }
++        for (px = a; px <= b; px++) {
++            if (inRows && px >= sLeft) {
++                break;
+             }
+-            iw = l0 * c0->iw + l1 * c1->iw + l2 * c2->iw;
+-            if (!(iw > 0.0f)) {
+-                continue;
++            if (pixelPasses(&q, px, py)) {
++                found = px;
++                break;
+             }
+-            a = (l0 * c0->a + l1 * c1->a + l2 * c2->a) / iw;
+-            if (tex != NULL && tex->hasTex) {
+-                const f32 s = (l0 * c0->s + l1 * c1->s + l2 * c2->s) / iw;
+-                const f32 t = (l0 * c0->t + l1 * c1->t + l2 * c2->t) / iw;
+-                a = a * (f32)sampleAlpha(tex, s, t) / 255.0f;
++        }
++        if (found >= 0) {
++            addPixel(found, py);
++        } else if (!inRows) {
++            continue; /* (none in the row) */
++        }
++        for (px = b; px >= a; px--) {
++            if ((inRows && px <= sRight) || (found >= 0 && px <= found)) {
++                break;
+             }
+-            if (a + 0.5f >= (f32)ALPHA_REF) {
++            if (pixelPasses(&q, px, py)) {
+                 addPixel(px, py);
++                break;
+             }
+         }
+     }
+ }
+ 
++/* The capture's triangles, kept until its end: the box is the same whatever their order, so the largest go first; and
++ * the same figure as in one of the last captures (Mario as a plane, frame after frame) has the same box. */
++typedef struct {
++    Corner c[3];
++    PortBoxTex tex;
++    f32 area;
++    s16 sc[4];
++    s16 hasTex;
++} Kept;
++enum { KEPT = 768, BOXES = 16 };
++static Kept* sKept;
++static struct {
++    u32 hash[2];
++    int tris, any, box[4];
++} sBox[BOXES];
++static int sBoxNext;
++
++static void hashOf(const void* data, u32 size) {
++    const u32* w = data;
++    u32 i;
++    for (i = 0; i < size / 4; i++) {
++        sHash[0] = (sHash[0] ^ w[i]) * 16777619u;
++        sHash[1] = (sHash[1] + w[i]) * 2654435761u;
++        sHash[1] ^= sHash[1] >> 15;
++    }
++}
++
++static void keep(const Corner* c0, const Corner* c1, const Corner* c2, const PortBoxTex* tex, int scL, int scT, int scR,
++                 int scB) {
++    Kept* k;
++    if (sKept == NULL && (sKept = malloc(sizeof(*sKept) * KEPT)) == NULL) {
++        rasterTri(c0, c1, c2, tex, scL, scT, scR, scB);
++        return;
++    }
++    if (sKeptCount == KEPT) { /* (more than a character has: at once, and not remembered) */
++        sKeptCount = KEPT + 1;
++    }
++    if (sKeptCount > KEPT) {
++        rasterTri(c0, c1, c2, tex, scL, scT, scR, scB);
++        return;
++    }
++    k = &sKept[sKeptCount++];
++    k->c[0] = *c0, k->c[1] = *c1, k->c[2] = *c2;
++    k->hasTex = tex != NULL;
++    if (tex != NULL) {
++        k->tex = *tex;
++        if (tex->hasTex && tex->data != NULL) {
++            const u32 at[4] = {(u32)(uintptr_t)tex->data, (u32)(uintptr_t)tex->tlut,
++                               (u32)tex->width << 16 | (u32)tex->height,
++                               (u32)tex->format << 24 | (u32)tex->wrapS << 16 | (u32)tex->wrapT << 8 | (u32)(tex->linear != 0)};
++            hashOf(at, sizeof(at));
++            hashOf(tex->data, 32); /* (another file's picture at the same place) */
++        }
++    }
++    k->sc[0] = (s16)scL, k->sc[1] = (s16)scT, k->sc[2] = (s16)scR, k->sc[3] = (s16)scB;
++    k->area = fabsf((c1->y - c2->y) * (c0->x - c2->x) + (c2->x - c1->x) * (c0->y - c2->y));
++    hashOf(k->c, sizeof(k->c));
++    hashOf(k->sc, sizeof(k->sc));
++}
++
++static int byArea(const void* a, const void* b) {
++    const f32 x = (*(const Kept* const*)a)->area, y = (*(const Kept* const*)b)->area;
++    return x < y ? 1 : x > y ? -1 : 0;
++}
++
++static void measure(void) {
++    static const Kept* order[KEPT];
++    int i;
++    const int all = sKeptCount > KEPT ? KEPT : sKeptCount;
++    if (sKeptCount <= KEPT) {
++        for (i = 0; i < BOXES; i++) {
++            if (sBox[i].tris == sKeptCount && sBox[i].hash[0] == sHash[0] && sBox[i].hash[1] == sHash[1]) {
++                sAny = sBox[i].any;
++                sLeft = sBox[i].box[0], sTop = sBox[i].box[1], sRight = sBox[i].box[2], sBottom = sBox[i].box[3];
++                return;
++            }
++        }
++    }
++    for (i = 0; i < all; i++) {
++        order[i] = &sKept[i];
++    }
++    qsort(order, (size_t)all, sizeof(order[0]), byArea);
++    for (i = 0; i < all; i++) {
++        const Kept* k = order[i];
++        rasterTri(&k->c[0], &k->c[1], &k->c[2], k->hasTex ? &k->tex : NULL, k->sc[0], k->sc[1], k->sc[2], k->sc[3]);
++    }
++    if (sKeptCount <= KEPT) {
++        i = sBoxNext++ % BOXES;
++        sBox[i].tris = sKeptCount;
++        sBox[i].hash[0] = sHash[0], sBox[i].hash[1] = sHash[1];
++        sBox[i].any = sAny;
++        sBox[i].box[0] = sLeft, sBox[i].box[1] = sTop, sBox[i].box[2] = sRight, sBox[i].box[3] = sBottom;
++    }
++}
++
+ void portPaperBoxFan(MtxPtr m, const PortBoxTex* tex, int n, const Vec* pos, const f32 (*uv)[2], const u8* alpha) {
+     Corner c[MAX_FAN];
+     f32 proj[7], vp[6];
+@@ -401,6 +711,6 @@ void portPaperBoxFan(MtxPtr m, const PortBoxTex* tex, int n, const Vec* pos, con
+         c[i].a = (f32)(alpha != NULL ? alpha[i] : 255) * c[i].iw;
+     }
+     for (i = 1; i + 1 < n; i++) {
+-        rasterTri(&c[0], &c[i], &c[i + 1], tex, (int)scL, (int)scT, (int)(scL + scW) - 1, (int)(scT + scH) - 1);
++        keep(&c[0], &c[i], &c[i + 1], tex, (int)scL, (int)scT, (int)(scL + scW) - 1, (int)(scT + scH) - 1);
+     }
+ }
 diff --git a/port/src/common/peach_hair_pc.c b/port/src/common/peach_hair_pc.c
 index 86276a25..7b79e867 100644
 --- a/port/src/common/peach_hair_pc.c
@@ -1739,6 +2229,92 @@ index 3df2e81b..2d7d1b71 100644
  void VIConfigurePan(u16 xOrg, u16 yOrg, u16 width, u16 height) {}
  
  void VIFlush(void) {}
+diff --git a/rels/aji/src/aji_17.c b/rels/aji/src/aji_17.c
+index 24b2f51a..dc3d8471 100644
+--- a/rels/aji/src/aji_17.c
++++ b/rels/aji/src/aji_17.c
+@@ -314,14 +314,14 @@ static void noiseDisp(CameraId cameraId, void* param) {
+ #ifdef TARGET_PC
+     {
+         /* PC port: smartAlloc returns NULL when the heap has no room: no noise this frame */
+-        smartEntry* e = smartAlloc(GXGetTexBufferSize(64, 64, GX_TF_I8, GX_FALSE, 0), 3);
++        smartEntry* e = smartAllocCopy(GXGetTexBufferSize(64, 64, GX_TF_I8, GX_FALSE, 0), 3);
+         if (!e) {
+             return;
+         }
+         buf = e->address;
+     }
+ #else
+-    buf = smartAlloc(GXGetTexBufferSize(64, 64, GX_TF_I8, GX_FALSE, 0), 3)->address;
++    buf = smartAllocCopy(GXGetTexBufferSize(64, 64, GX_TF_I8, GX_FALSE, 0), 3)->address;
+ #endif
+     for (y = 0; y < 64; y++) {
+         for (x = 0; x < 64; x++) {
+diff --git a/rels/bom/src/bom_01.c b/rels/bom/src/bom_01.c
+index 308959ff..c2db6c70 100644
+--- a/rels/bom/src/bom_01.c
++++ b/rels/bom/src/bom_01.c
+@@ -2608,7 +2608,7 @@ static inline f32 dd_cos(f32 x) {
+ static void depthDisp(CameraId camera, void* param) {
+     f32 amp = evtGetValue(NULL, GW(5)) / 100.0f;
+     CameraEntry* cam = camGetPtr(camera);
+-    smartEntry* buf = smartAlloc(GXGetTexBufferSize(608, 480, GX_TF_RGB565, GX_FALSE, 0), 3);
++    smartEntry* buf = smartAllocCopy(GXGetTexBufferSize(608, 480, GX_TF_RGB565, GX_FALSE, 0), 3);
+     GXTexObj obj;
+     Mtx mtx;
+     f32 a;
+diff --git a/rels/gor/src/gor_10.c b/rels/gor/src/gor_10.c
+index dcb6610b..65134dd2 100644
+--- a/rels/gor/src/gor_10.c
++++ b/rels/gor/src/gor_10.c
+@@ -169,7 +169,7 @@ void tegami_delete(void) {
+ static void depthDisp(CameraId camera, void* param) {
+     f32 amp = evtGetFloat(NULL, GW(0)) / 100.0f;
+     CameraEntry* cam = camGetPtr(camera);
+-    smartEntry* buf = smartAlloc(GXGetTexBufferSize(608, 480, GX_TF_RGB565, GX_FALSE, 0), 3);
++    smartEntry* buf = smartAllocCopy(GXGetTexBufferSize(608, 480, GX_TF_RGB565, GX_FALSE, 0), 3);
+     GXTexObj obj;
+     Mtx mtx;
+     f32 a;
+diff --git a/rels/hei/src/hei_00.c b/rels/hei/src/hei_00.c
+index a43b8894..94513cfb 100644
+--- a/rels/hei/src/hei_00.c
++++ b/rels/hei/src/hei_00.c
+@@ -173,7 +173,7 @@ static USER_FUNC(make_gonbaba_projection_evt) {
+         event->userdata[0] = (EvtWord)_mapAlloc(sizeof(GonbabaProj));
+     }
+     wp = (GonbabaProj*)event->userdata[0];
+-    wp->tex = smartAlloc(GXGetTexBufferSize(608, 480, GX_TF_RGBA8, GX_FALSE, 0), 3);
++    wp->tex = smartAllocCopy(GXGetTexBufferSize(608, 480, GX_TF_RGBA8, GX_FALSE, 0), 3);
+ #ifdef TARGET_PC
+     if (!wp->tex) {
+         return EVT_RETURN_BLOCK; /* PC port: smartAlloc returns NULL when the heap has no room: no projection this frame */
+diff --git a/rels/jon/src/jon.c b/rels/jon/src/jon.c
+index 454f14f0..c9f9d1fb 100644
+--- a/rels/jon/src/jon.c
++++ b/rels/jon/src/jon.c
+@@ -3598,8 +3598,8 @@ static void raster_disp(CameraId cameraId, void* param) {
+ #ifdef TARGET_PC
+     {
+         /* PC port: smartAlloc returns NULL when the heap has no room: no warp drawn this frame */
+-        smartEntry* e1 = smartAlloc(GXGetTexBufferSize(608, 480, GX_TF_RGBA8, GX_FALSE, 0), 3);
+-        smartEntry* e2 = smartAlloc(GXGetTexBufferSize(64, 64, GX_TF_IA8, GX_FALSE, 0), 3);
++        smartEntry* e1 = smartAllocCopy(GXGetTexBufferSize(608, 480, GX_TF_RGBA8, GX_FALSE, 0), 3);
++        smartEntry* e2 = smartAllocCopy(GXGetTexBufferSize(64, 64, GX_TF_IA8, GX_FALSE, 0), 3);
+         if (!e1 || !e2) {
+             if (e1) {
+                 smartFree(e1);
+@@ -3613,8 +3613,8 @@ static void raster_disp(CameraId cameraId, void* param) {
+         buf = e2->address;
+     }
+ #else
+-    copyBuf = smartAlloc(GXGetTexBufferSize(608, 480, GX_TF_RGBA8, GX_FALSE, 0), 3)->address;
+-    buf = smartAlloc(GXGetTexBufferSize(64, 64, GX_TF_IA8, GX_FALSE, 0), 3)->address;
++    copyBuf = smartAllocCopy(GXGetTexBufferSize(608, 480, GX_TF_RGBA8, GX_FALSE, 0), 3)->address;
++    buf = smartAllocCopy(GXGetTexBufferSize(64, 64, GX_TF_IA8, GX_FALSE, 0), 3)->address;
+ #endif
+     phase = 6.2831855f * phase;
+     for (i = 0; i < 64; i++) {
 diff --git a/rels/mri/src/driver/punidrv.c b/rels/mri/src/driver/punidrv.c
 index 4e022af1..5ad5b6b3 100644
 --- a/rels/mri/src/driver/punidrv.c
@@ -1761,6 +2337,53 @@ index 4e022af1..5ad5b6b3 100644
      portGXSetArraySized(GX_VA_TEX0, wp->uvs, 8, 11 * sizeof(f32)); /* (UVs in the entry function) */
  #else
      GXSetArray(GX_VA_TEX0, wp->uvs, 8);
+diff --git a/rels/rsh/src/rsh.c b/rels/rsh/src/rsh.c
+index cefeb8fe..400b84b2 100644
+--- a/rels/rsh/src/rsh.c
++++ b/rels/rsh/src/rsh.c
+@@ -1933,14 +1933,14 @@ static void rsh_window_tev(MapTevCallbackInfo* info) {
+     {
+         /* PC port: smartAlloc returns NULL when the heap has no room: the window left without its reflection, as
+            for an empty box above */
+-        smartEntry* e = smartAlloc(GXGetTexBufferSize(halfWidth, halfHeight, GX_TF_RGB5A3, GX_FALSE, 0), 3);
++        smartEntry* e = smartAllocCopy(GXGetTexBufferSize(halfWidth, halfHeight, GX_TF_RGB5A3, GX_FALSE, 0), 3);
+         if (!e) {
+             return;
+         }
+         buf = e->address;
+     }
+ #else
+-    buf = smartAlloc(GXGetTexBufferSize(halfWidth, halfHeight, GX_TF_RGB5A3, GX_FALSE, 0), 3)->address;
++    buf = smartAllocCopy(GXGetTexBufferSize(halfWidth, halfHeight, GX_TF_RGB5A3, GX_FALSE, 0), 3)->address;
+ #endif
+     GXSetTexCopySrc(x0, y0, width, height);
+     GXSetTexCopyDst(halfWidth, halfHeight, GX_TF_RGB5A3, GX_TRUE);
+diff --git a/rels/tik/src/tik_00.c b/rels/tik/src/tik_00.c
+index 3baf548b..70420da8 100644
+--- a/rels/tik/src/tik_00.c
++++ b/rels/tik/src/tik_00.c
+@@ -767,7 +767,7 @@ static void uranai_cap(CameraId cameraId, void* param) {
+     animPoseDrawMtx(npc->poseId, ident, 3, 0.0f, scale);
+     animPosePeraOn(npc->poseId);
+     PSMTXCopy(saved.view, camGetCurPtr()->view);
+-    uranai_wp->buf = smartAlloc(GXGetTexBufferSize(w, h, GX_TF_RGB5A3, GX_FALSE, 0), 3);
++    uranai_wp->buf = smartAllocCopy(GXGetTexBufferSize(w, h, GX_TF_RGB5A3, GX_FALSE, 0), 3);
+ #ifdef TARGET_PC
+     if (!uranai_wp->buf) {
+         /* PC port: smartAlloc returns NULL when the heap has no room: nothing in the ball this frame */
+diff --git a/rels/tou/src/tou.c b/rels/tou/src/tou.c
+index 7f469256..82918e64 100644
+--- a/rels/tou/src/tou.c
++++ b/rels/tou/src/tou.c
+@@ -3020,7 +3020,7 @@ static USER_FUNC(make_monitor) {
+     }
+     wp = event->userdatap[0];
+     gans_wp = wp;
+-    wp->buf = smartAlloc(GXGetTexBufferSize(0x80, 0x80, GX_TF_RGB5A3, GX_FALSE, 0), 3);
++    wp->buf = smartAllocCopy(GXGetTexBufferSize(0x80, 0x80, GX_TF_RGB5A3, GX_FALSE, 0), 3);
+ #ifdef TARGET_PC
+     if (!wp->buf) {
+         wp->ready = 0; /* PC port: smartAlloc returns NULL when the heap has no room: the monitor shows its own screen until the next frame's */
 diff --git a/rels/tou2/src/unit/unit_piders.c b/rels/tou2/src/unit/unit_piders.c
 index fc80ada1..285a647a 100644
 --- a/rels/tou2/src/unit/unit_piders.c
@@ -1797,7 +2420,7 @@ index bf2895ae..ac0fba16 100644
      do {                            \
          f32 _x = (x);               \
 diff --git a/src/driver/animdrv.c b/src/driver/animdrv.c
-index 9b1210f3..a32d1669 100644
+index 9b1210f3..efbb77c5 100644
 --- a/src/driver/animdrv.c
 +++ b/src/driver/animdrv.c
 @@ -54,6 +54,7 @@ static int portWalkTraceOn(void) {
@@ -2214,17 +2837,203 @@ index 9b1210f3..a32d1669 100644
                      for (jj = 0; jj < drawCallCount; jj++, drawCall++) {
                          s32 fd2;
                          u16 cnt2;
-@@ -7443,6 +7649,9 @@ void _animPoseDrawMtx(AnimationPose* pose, Mtx matrix, s32 xluMode, f32 rotY, f3
+@@ -7274,6 +7480,182 @@ static inline f32 _animCamAngle(void) {
+ #endif
+ }
+ 
++#ifdef TTYD_GX_AURORA
++/* A character is drawn in three passes (solid, cut out, see-through), and each walked its whole tree of joints again for the
++ * parts that belong to the pass. The walk is kept: for as long as the pose's joints and its place are the same, a pass is
++ * the list of its parts. What is outside the picture is left out, part by part. $TTYD_NO_POSE_PLANS */
++int GXTtydClip(f32 m[4]);
++#define PLAN_SLOTS 64
++#define PLAN_SHAPES 96
++#define PLAN_WORDS 2600
++typedef struct {
++    s32 poseId, shapes, nodeNum, visNum;
++    const AnimationPoseData* data;
++    u32 used;
++    Mtx base;
++    s16 shape[PLAN_SHAPES];
++    Mtx at[PLAN_SHAPES];
++    u32 state[PLAN_WORDS]; /* the joints, then what is shown */
++} PosePlan;
++static PosePlan* sPlans;
++static PosePlan* sPlanNow;
++static u32 sPlanUse;
++unsigned int gPosePlans[4]; /* kept, made, parts drawn, parts outside the picture (the log) */
++
++static void planProc(s32 parentId, s32 groupId) {
++    for (; groupId != -1; parentId = groupId, groupId = wp->curPoseData->groups[groupId].brotherGroupId) {
++        AnimationPose* pose = wp->curPose;
++        const AnimationPoseData* data = wp->curPoseData;
++        const AnimPoseGroup* group = &data->groups[groupId];
++        AnimPoseNode* node;
++        if (animTooDeep()) {
++            return;
++        }
++        if (!pose->groupVisibility[group->visibilityId]) {
++            continue;
++        }
++        node = (AnimPoseNode*)((u32*)pose->nodes + group->nodeId);
++        if (group->useSSC) { /* (as dispProc) */
++            f32 sx = 1.0f, sy = 1.0f, sz = 1.0f;
++            const AnimPoseNode* pnode = NULL;
++            if (group->useSSC >= 2 && group->useSSC - 2 < data->groupCount) {
++                pnode = (AnimPoseNode*)((u32*)pose->nodes + data->groups[group->useSSC - 2].nodeId);
++            } else if (parentId != -1 && data->groups[parentId].useSSC) {
++                pnode = (AnimPoseNode*)((u32*)pose->nodes + data->groups[parentId].nodeId);
++            }
++            if (pnode != NULL) {
++                sx = pnode->scale.x;
++                sy = pnode->scale.y;
++                sz = pnode->scale.z;
++            }
++            pushGXModelMtx_JointNode__(node, sx, sy, sz);
++        } else {
++            pushGXModelMtx_TransformNode__(node);
++        }
++        if (group->shapeId != -1) {
++            if (sPlanNow->shapes >= PLAN_SHAPES) {
++                sPlanNow->shapes = PLAN_SHAPES + 1; /* (too many: walked as always) */
++                return;
++            }
++            sPlanNow->shape[sPlanNow->shapes] = (s16)group->shapeId;
++            PSMTXCopy(*g_modeling_mtx, sPlanNow->at[sPlanNow->shapes]);
++            sPlanNow->shapes++;
++        }
++        planProc(groupId, group->childGroupId);
++        g_modeling_mtx_lv--;
++        g_modeling_mtx = &g_modeling_mtx_stack[g_modeling_mtx_lv];
++        if (sPlanNow->shapes > PLAN_SHAPES) {
++            return;
++        }
++    }
++}
++
++/* every point of the shape past the same side of the picture */
++static BOOL planOutside(const AnimPoseShape* shape, const Mtx at, const f32 clip[4], BOOL flat) {
++    const Vec* v = (const Vec*)(wp->useFloatScratch ? (void*)wp->vtxArrayPos : (void*)wp->curPose->vtxArrayPos) + shape->vtxPos.first;
++    const Vec* end = v + shape->vtxPos.count;
++    Mtx m;
++    u32 all = 15;
++    if (v == end) {
++        return FALSE;
++    }
++    PSMTXConcat(camGetCurPtr()->view, (MtxPtr)at, m);
++    for (; v != end; v++) {
++        const f32 x = m[0][0] * v->x + m[0][1] * v->y + m[0][2] * v->z + m[0][3];
++        const f32 y = m[1][0] * v->x + m[1][1] * v->y + m[1][2] * v->z + m[1][3];
++        const f32 z = m[2][0] * v->x + m[2][1] * v->y + m[2][2] * v->z + m[2][3];
++        const f32 w = 1.01f * (flat ? 1.0f : -z), k = flat ? 1.0f : z;
++        const f32 cx = clip[0] * x + clip[1] * k, cy = clip[2] * y + clip[3] * k;
++        all &= (cx < -w ? 1u : 0u) | (cx > w ? 2u : 0u) | (cy < -w ? 4u : 0u) | (cy > w ? 8u : 0u);
++        if (all == 0) {
++            return FALSE;
++        }
++    }
++    return TRUE;
++}
++
++static BOOL planDraw(AnimationPose* pose, AnimationPoseData* data, s32 xluStage) {
++    static int on = -1;
++    const s32 poseId = pose - wp->poses;
++    PosePlan* p;
++    PosePlan* old;
++    f32 clip[4];
++    BOOL flat, all;
++    s32 i;
++    if (on < 0) {
++        on = getenv("TTYD_NO_POSE_PLANS") == NULL && portLean();
++        if (on && (sPlans = calloc(PLAN_SLOTS, sizeof(PosePlan))) == NULL) {
++            on = 0;
++        }
++        for (i = 0; on && i < PLAN_SLOTS; i++) {
++            sPlans[i].poseId = -1;
++        }
++    }
++    if (!on || (pose->flags & (ANIM_POSE_FLAG_VIVIAN | ANIM_POSE_FLAG_WORLD_POSITIONS | ANIM_POSE_FLAG_WORLD_MATRICES)) ||
++        pose->dispCallback != NULL || gPortPoseJointBend != NULL || gPortAnimShapeMask != NULL ||
++        data->bufferNodeNum + (data->bufferVisibilityNum + 3) / 4 > PLAN_WORDS) {
++        return FALSE;
++    }
++    p = NULL;
++    old = &sPlans[0];
++    for (i = 0; i < PLAN_SLOTS; i++) {
++        if (sPlans[i].poseId == poseId) {
++            p = &sPlans[i];
++            break;
++        }
++        if (sPlans[i].used < old->used) {
++            old = &sPlans[i];
++        }
++    }
++    if (p == NULL || p->data != data || p->nodeNum != (s32)data->bufferNodeNum || p->visNum != (s32)data->bufferVisibilityNum ||
++        memcmp(p->base, *g_modeling_mtx, sizeof(Mtx)) != 0 || memcmp(p->state, pose->nodes, p->nodeNum * 4) != 0 ||
++        memcmp(p->state + p->nodeNum, pose->groupVisibility, p->visNum) != 0) {
++        if (p == NULL) {
++            p = old;
++        }
++        p->poseId = poseId;
++        p->data = data;
++        p->nodeNum = (s32)data->bufferNodeNum;
++        p->visNum = (s32)data->bufferVisibilityNum;
++        PSMTXCopy(*g_modeling_mtx, p->base);
++        memcpy(p->state, pose->nodes, p->nodeNum * 4);
++        memcpy(p->state + p->nodeNum, pose->groupVisibility, p->visNum);
++        p->shapes = 0;
++        sPlanNow = p;
++        planProc(-1, data->groupCount - 1);
++        g_modeling_mtx_lv = 0;
++        g_modeling_mtx = &g_modeling_mtx_stack[0];
++        gPosePlans[1]++;
++    } else {
++        gPosePlans[0]++;
++    }
++    p->used = ++sPlanUse;
++    if (p->shapes > PLAN_SHAPES) {
++        return FALSE;
++    }
++    flat = GXTtydClip(clip);
++    all = pose->materialColor.a != 0xFF || pose->materialColor2.a != 0xFF; /* (renderProc's condition) */
++    g_modeling_mtx_lv = 1;
++    g_modeling_mtx = &g_modeling_mtx_stack[1];
++    for (i = 0; i < p->shapes; i++) {
++        const AnimPoseShape* shape = &data->shapes[p->shape[i]];
++        if (!all && shape->dispMode != wp->currDispMode && !(shape->dispMode == 0 && wp->currDispMode == 2)) {
++            continue;
++        }
++        if (!gPortPaperBox && !gBoxArmed && planOutside(shape, p->at[i], clip, flat)) {
++            gPosePlans[3]++;
++            continue;
++        }
++        gPosePlans[2]++;
++        PSMTXCopy(p->at[i], *g_modeling_mtx);
++        renderProc(p->shape[i], xluStage);
++    }
++    g_modeling_mtx_lv = 0;
++    g_modeling_mtx = &g_modeling_mtx_stack[0];
++    return TRUE;
++}
++#endif
++
+ /**
+  * Draws a pose with matrix for draw stage xluMode (skipped when the animation file has nothing for that stage,
+  * or for a field pose in battle and a battle pose on the field):
+@@ -7443,6 +7825,12 @@ void _animPoseDrawMtx(AnimationPose* pose, Mtx matrix, s32 xluMode, f32 rotY, f3
      portAnimArrayRange(data->texVtxBuffer, data->texVtxNum * 2 * sizeof(f32));
  #endif
      GXInvalidateVtxCache();
 +#ifdef TARGET_PC
 +    animMaterialNewPose(pose);
 +#endif
++#ifdef TTYD_GX_AURORA
++    if (!planDraw(pose, data, keyframeIdx))
++#endif
      dispProc(-1, data->groupCount - 1, keyframeIdx, nextKeyframeIdx, keyframeBlend);
  #ifdef TARGET_PC
      /* Cool Mode: the glasses on the head dispProc kept, in the model's solid stages (1 and 2: flag 2 is
-@@ -7887,7 +8096,7 @@ static void animPaperPoseDispSub(s32 unused, AnimationPose* arg) {
+@@ -7887,7 +8275,7 @@ static void animPaperPoseDispSub(s32 unused, AnimationPose* arg) {
  #endif
      scale *= 25.74f / (d->bboxMax.y - d->bboxMin.y);
      hh = 0.75f * DEMOGetRenderModeObj()->efbHeight;
@@ -2233,7 +3042,7 @@ index 9b1210f3..a32d1669 100644
      GXClearBoundingBox();
      MTXTrans(m, 0.0f, 0.25f * -(f32)DEMOGetRenderModeObj()->efbHeight - d->bboxMin.y * scale, 0.0f);
      flags = pose->flags;
-@@ -7922,7 +8131,7 @@ static void animPaperPoseDispSub(s32 unused, AnimationPose* arg) {
+@@ -7922,7 +8310,7 @@ static void animPaperPoseDispSub(s32 unused, AnimationPose* arg) {
  #ifdef TARGET_PC
      pose = arg;
  #endif
@@ -2242,7 +3051,16 @@ index 9b1210f3..a32d1669 100644
      GXReadBoundingBox(&left, &top, &right, &bottom);
  #ifdef TARGET_PC
      {
-@@ -8065,13 +8274,13 @@ int portAnimCaptureDraw(int poseId, const char* anim, f32 frame, int mirror, int
+@@ -8022,7 +8410,7 @@ static void animPaperPoseDispSub(s32 unused, AnimationPose* arg) {
+     pose->paperTexScaleY = (f32)(pose->paperRectBottom - pose->paperRectTop) / (f32)h;
+     GXSetTexCopySrc(left, top, w, h);
+     GXSetTexCopyDst(w, h, GX_TF_RGB5A3, GX_FALSE);
+-    pose->paperCapture0 = smartAlloc(GXGetTexBufferSize(w, h, GX_TF_RGB5A3, GX_FALSE, 0), 3);
++    pose->paperCapture0 = smartAllocCopy(GXGetTexBufferSize(w, h, GX_TF_RGB5A3, GX_FALSE, 0), 3);
+ #ifdef TARGET_PC
+     if (!pose->paperCapture0) {
+         pose->paperCapture1 = 0;
+@@ -8065,13 +8453,13 @@ int portAnimCaptureDraw(int poseId, const char* anim, f32 frame, int mirror, int
      pose->materialColor = (GXColor){0xFF, 0xFF, 0xFF, 0xFF};
      pose->materialColor2 = (GXColor){0xFF, 0xFF, 0xFF, 0xFF};
      pose->materialLightFlag = 0;
@@ -2258,7 +3076,7 @@ index 9b1210f3..a32d1669 100644
      GXReadBoundingBox(&left, &top, &right, &bottom);
      if (portPaperBoxEnd(&l2, &t2, &r2, &b2) && left <= right) {
          left = l2, top = t2, right = r2, bottom = b2;
-@@ -8161,7 +8370,7 @@ void animPoseDisp_MakeExtTexture(const char* group, const char* anim, f32 frame,
+@@ -8161,7 +8549,7 @@ void animPoseDisp_MakeExtTexture(const char* group, const char* anim, f32 frame,
  
      hw = 0.5f * DEMOGetRenderModeObj()->fbWidth;
      hh = 0.75f * DEMOGetRenderModeObj()->efbHeight;
@@ -2267,7 +3085,7 @@ index 9b1210f3..a32d1669 100644
      GXClearBoundingBox();
      MTXTrans(m, 0.0f, 0.25f * -(f32)DEMOGetRenderModeObj()->efbHeight, 0.0f);
      flags = pose->flags;
-@@ -8179,7 +8388,7 @@ void animPoseDisp_MakeExtTexture(const char* group, const char* anim, f32 frame,
+@@ -8179,7 +8567,7 @@ void animPoseDisp_MakeExtTexture(const char* group, const char* anim, f32 frame,
      pose->materialColor2 = col2;
      pose->flags = flags;
      pose->materialFlag = matFlag;
@@ -2331,6 +3149,115 @@ index 4fd2bd0e..59a2d560 100644
      portWidescreenCameraDone();
  #endif
      currentCamNo = was;
+diff --git a/src/driver/dispdrv.c b/src/driver/dispdrv.c
+index 21b909f0..b57d47fc 100644
+--- a/src/driver/dispdrv.c
++++ b/src/driver/dispdrv.c
+@@ -132,6 +132,13 @@ void dispSort(void) {
+ 	qqsort(pSortWork, entry_n, sizeof(DispEntry*), _sort);
+ }
+ 
++#ifdef TTYD_GX_AURORA
++extern void* volatile gPortDispNow; /* (whose drawing it is, for the log's times: vita_times.c) */
++#define DISP_CALL(fn, cam, param) (gPortDispNow = (void*)(fn), (fn)((cam), (param)), gPortDispNow = NULL)
++#else
++#define DISP_CALL(fn, cam, param) (fn)((cam), (param))
++#endif
++
+ /**
+  * Calls every queued draw callback for camera camId in sorted order, first setting the GX blend,
+  * alpha compare and depth state its render mode asks for.
+@@ -218,7 +225,7 @@ void dispDraw(CameraId camId) {
+             portHudDraw(camId, entry->callback, entry->param); /* PC port: HUD scale (port/hud.h) */
+             portInterpEntry(camId, entry, (void*)entry->callback, entry->param); /* its identity; drawn once a frame */
+ #endif
+-            entry->callback(camId, entry->param);
++            DISP_CALL(entry->callback, camId, entry->param);
+         }
+     }
+ #if defined(TARGET_PC) && defined(TTYD_BACKEND_AURORA)
+@@ -535,7 +542,7 @@ static void portDispDrawLate(DispEntry** list, int count) {
+         camSetCurNo(camId);
+         portHudDraw(camId, entry->callback, entry->param);
+         portInterpEntry(camId, entry, (void*)entry->callback, entry->param);
+-        entry->callback(camId, entry->param);
++        DISP_CALL(entry->callback, camId, entry->param);
+         portHudDraw(camId, NULL, NULL);
+     }
+     if (count > 0) {
+diff --git a/src/driver/envdrv.c b/src/driver/envdrv.c
+index ee7a1aa5..7a64cf67 100644
+--- a/src/driver/envdrv.c
++++ b/src/driver/envdrv.c
+@@ -252,7 +252,7 @@ static void envCapture(CameraId camId, void* param) { // 1:1
+         GXSetTexCopySrc(0, 0, gp->fbWidth, gp->efbHeight);
+         GXSetTexCopyDst(var2, var3, GX_TF_RGBA8, GX_TRUE);
+         size = GXGetTexBufferSize(var2, var3, GX_TF_RGBA8, GX_FALSE, 0);
+-        wp->capture = smartAlloc(size, 3);
++        wp->capture = smartAllocCopy(size, 3);
+ #ifdef TARGET_PC
+         if (wp->capture) {
+ #endif
+@@ -268,7 +268,7 @@ static void envCapture(CameraId camId, void* param) { // 1:1
+         GXSetTexCopySrc(0, 0, var0, var1);
+         GXSetTexCopyDst(var2, var3, GX_CTF_Z8M, GX_TRUE);
+         size = GXGetTexBufferSize(var2, var3, GX_CTF_Z8M, GX_FALSE, 0);
+-        wp->capture2 = smartAlloc(size, 3);
++        wp->capture2 = smartAllocCopy(size, 3);
+ #ifdef TARGET_PC
+         if (wp->capture2) {
+ #endif
+@@ -827,14 +827,14 @@ static void envGlare(EnvironmentGlare* glare) {
+     size = GXGetTexBufferSize((u16)texW, (u16)texH, GX_TF_RGB565, GX_FALSE, 0);
+ #ifdef TARGET_PC
+     {
+-        smartEntry* e = smartAlloc(size, 3);
++        smartEntry* e = smartAllocCopy(size, 3);
+         if (!e) {
+             return;
+         }
+         texBuf = e->address;
+     }
+ #else
+-    texBuf = smartAlloc(size, 3)->address;
++    texBuf = smartAllocCopy(size, 3)->address;
+ #endif
+     GXSetTexCopySrc(x0, y0, width, height);
+     GXSetTexCopyDst((u16)texW, (u16)texH, GX_TF_RGB565, GX_TRUE);
+@@ -1541,14 +1541,14 @@ void PORT_HOOKABLE(envSetWater)(MapTevCallbackInfo* info) {
+     hh = h / 2;
+ #ifdef TARGET_PC
+     {
+-        smartEntry* e = smartAlloc(GXGetTexBufferSize((u16)hw, (u16)hh, GX_TF_RGB565, GX_FALSE, 0), 3);
++        smartEntry* e = smartAllocCopy(GXGetTexBufferSize((u16)hw, (u16)hh, GX_TF_RGB565, GX_FALSE, 0), 3);
+         if (!e) {
+             return;
+         }
+         buf = e->address;
+     }
+ #else
+-    buf = smartAlloc(GXGetTexBufferSize((u16)hw, (u16)hh, GX_TF_RGB565, GX_FALSE, 0), 3)->address;
++    buf = smartAllocCopy(GXGetTexBufferSize((u16)hw, (u16)hh, GX_TF_RGB565, GX_FALSE, 0), 3)->address;
+ #endif
+ #ifdef TARGET_PC
+     /* the rect is the bounding box in the game's own projection: in the frame it is where the camera puts that
+@@ -1573,14 +1573,14 @@ void PORT_HOOKABLE(envSetWater)(MapTevCallbackInfo* info) {
+     }
+ #ifdef TARGET_PC
+     {
+-        smartEntry* e = smartAlloc(GXGetTexBufferSize(64, 64, GX_TF_IA8, GX_FALSE, 0), 3);
++        smartEntry* e = smartAllocCopy(GXGetTexBufferSize(64, 64, GX_TF_IA8, GX_FALSE, 0), 3);
+         if (!e) {
+             return;
+         }
+         buf2 = e->address;
+     }
+ #else
+-    buf2 = smartAlloc(GXGetTexBufferSize(64, 64, GX_TF_IA8, GX_FALSE, 0), 3)->address;
++    buf2 = smartAllocCopy(GXGetTexBufferSize(64, 64, GX_TF_IA8, GX_FALSE, 0), 3)->address;
+ #endif
+     for (i = 0; i < 64; i++) {
+         for (j = 0; j < 64; j++) {
 diff --git a/src/driver/extdrv.c b/src/driver/extdrv.c
 index 948c44dc..d3b2aec8 100644
 --- a/src/driver/extdrv.c
@@ -2904,9 +3831,18 @@ index 3e74127c..4aff1d83 100644
          }
          if (!ok) {
 diff --git a/src/driver/imgdrv.c b/src/driver/imgdrv.c
-index 7937ac3c..575fe7b5 100644
+index 7937ac3c..462ebff7 100644
 --- a/src/driver/imgdrv.c
 +++ b/src/driver/imgdrv.c
+@@ -362,7 +362,7 @@ static inline void imgCaptureCopy(ImageShadow* sh, ImageEntry* entry) {
+     else if (alloc == 2)
+         data = smartAlloc(size, 0);
+     else
+-        data = smartAlloc(size, 3);
++        data = smartAllocCopy(size, 3);
+ #ifdef TARGET_PC
+     if (!data) {
+         return;
 @@ -434,7 +434,7 @@ static void imgCapture_Prim(ImageEntry* entry, s32 id) {
  #endif
                      memcpy(sh->data->address, buf->address, size);
@@ -3501,8 +4437,21 @@ index 92a614e7..0708eae8 100644
      GXReadBoundingBox(&left, &top, &right, &bottom);
      offscreenAddBoundingBox(entry->offscreenId, left, top, right, bottom);
  }
+diff --git a/src/driver/offscreendrv.c b/src/driver/offscreendrv.c
+index 9a2b2b37..81c683c2 100644
+--- a/src/driver/offscreendrv.c
++++ b/src/driver/offscreendrv.c
+@@ -96,7 +96,7 @@ static void offscreenDisp(CameraId camId, void* param) {
+             height = entry->currBottom - entry->currTop;
+             GXSetTexCopySrc(entry->currLeft, entry->currTop, width, height);
+             GXSetTexCopyDst(width, height, (GXTexFmt)entry->copyFmt, GX_FALSE);
+-            entry->texBuf = smartAlloc(GXGetTexBufferSize(width, height, (u32)entry->copyFmt, GX_FALSE, 0), 3);
++            entry->texBuf = smartAllocCopy(GXGetTexBufferSize(width, height, (u32)entry->copyFmt, GX_FALSE, 0), 3);
+ #ifdef TARGET_PC
+             if (!entry->texBuf) {
+                 continue;
 diff --git a/src/driver/shadowdrv.c b/src/driver/shadowdrv.c
-index 311b5583..7471ae63 100644
+index 311b5583..613b7f79 100644
 --- a/src/driver/shadowdrv.c
 +++ b/src/driver/shadowdrv.c
 @@ -1210,7 +1210,7 @@ static void shadowCharShadowDisp_Polygon(CameraId cameraId, void* param) {
@@ -3559,6 +4508,15 @@ index 311b5583..7471ae63 100644
              GXReadBoundingBox(&left, &top, &right, &bottom);
              offscreenAddBoundingBox(entry->offscreenId, left, top, right, bottom);
          }
+@@ -1822,7 +1822,7 @@ static void depthShadowEnd(CameraId cameraId, void* param) {
+     // the copy below never reads it unset; setting size before the test (as projShadowEnd does) changes the code
+     if (wp->flags & SHADOW_WORK_ALLOC_TEX) {
+         size = ShadowSizeTbl[cfg->sizeIdx];
+-        wp->texBuffer = smartAlloc(GXGetTexBufferSize(size, size, texFmt, GX_FALSE, 0), 3);
++        wp->texBuffer = smartAllocCopy(GXGetTexBufferSize(size, size, texFmt, GX_FALSE, 0), 3);
+     }
+ #ifdef TARGET_PC
+     if (!wp->texBuffer) {
 diff --git a/src/driver/windowdrv.c b/src/driver/windowdrv.c
 index 7f71fa66..29e93c82 100644
 --- a/src/driver/windowdrv.c
@@ -3602,6 +4560,27 @@ index 14dd6e92..865244a9 100644
                  /* (port) the table is the disc's bytes, big-endian s16: read as native (port/gx_arrays.h's rule
                   * for arrays in code) the swirl's points scrambled and the bubble showed empty (Aurora's
                   * five-argument GXSetArray; the headless build keeps the SDK's three) */
+diff --git a/src/effect/eff_indirect.c b/src/effect/eff_indirect.c
+index 5f68dd7c..ea35c39f 100644
+--- a/src/effect/eff_indirect.c
++++ b/src/effect/eff_indirect.c
+@@ -154,14 +154,14 @@ static void effIndirectDisp(CameraId cameraId, EffectEntry* effect) {
+     GXSetTexCopyDst(304, 240, GX_TF_RGB565, GX_TRUE);
+ #ifdef TARGET_PC
+     {
+-        smartEntry* e = smartAlloc(GXGetTexBufferSize(304, 240, GX_TF_RGB565, GX_FALSE, 0), 3);
++        smartEntry* e = smartAllocCopy(GXGetTexBufferSize(304, 240, GX_TF_RGB565, GX_FALSE, 0), 3);
+         if (!e) {
+             return;
+         }
+         buffer = e->address;
+     }
+ #else
+-    buffer = smartAlloc(GXGetTexBufferSize(304, 240, GX_TF_RGB565, GX_FALSE, 0), 3)->address;
++    buffer = smartAllocCopy(GXGetTexBufferSize(304, 240, GX_TF_RGB565, GX_FALSE, 0), 3)->address;
+ #endif
+     GXCopyTex(buffer, GX_FALSE);
+     GXPixModeSync();
 diff --git a/src/effect/eff_itemget.c b/src/effect/eff_itemget.c
 index fc86b37b..b3b0fb69 100644
 --- a/src/effect/eff_itemget.c
@@ -3817,6 +4796,44 @@ index 7baa77a1..1e013f87 100644
      GXPosition1x16(x1);
      GXColor1x16(x1);
      GXTexCoord1x16(x1);
+diff --git a/src/effect/n64/eff_opuku_jetwrain_n64.c b/src/effect/n64/eff_opuku_jetwrain_n64.c
+index 29afc378..7cab2930 100644
+--- a/src/effect/n64/eff_opuku_jetwrain_n64.c
++++ b/src/effect/n64/eff_opuku_jetwrain_n64.c
+@@ -235,14 +235,14 @@ static void effOpukuJetwrainDispPC(EffOpukuJetwrainWork* work) {
+ 
+ #ifdef TARGET_PC
+     {
+-        smartEntry* e = smartAlloc(GXGetTexBufferSize(304, 240, GX_TF_RGB565, GX_FALSE, 0), 3);
++        smartEntry* e = smartAllocCopy(GXGetTexBufferSize(304, 240, GX_TF_RGB565, GX_FALSE, 0), 3);
+         if (!e) {
+             return;
+         }
+         buf = e->address;
+     }
+ #else
+-    buf = smartAlloc(GXGetTexBufferSize(304, 240, GX_TF_RGB565, GX_FALSE, 0), 3)->address;
++    buf = smartAllocCopy(GXGetTexBufferSize(304, 240, GX_TF_RGB565, GX_FALSE, 0), 3)->address;
+ #endif
+     GXSetTexCopySrc(0, 0, 608, 480);
+     GXSetTexCopyDst(304, 240, GX_TF_RGB565, GX_TRUE);
+@@ -330,14 +330,14 @@ static void effOpukuJetwrainDisp(CameraId cameraId, EffectEntry* effect) {
+     GXSetZMode(GX_FALSE, GX_ALWAYS, GX_FALSE);
+ #ifdef TARGET_PC
+     {
+-        smartEntry* e = smartAlloc(GXGetTexBufferSize(304, 240, GX_TF_RGB565, GX_FALSE, 0), 3);
++        smartEntry* e = smartAllocCopy(GXGetTexBufferSize(304, 240, GX_TF_RGB565, GX_FALSE, 0), 3);
+         if (!e) {
+             return;
+         }
+         buf = e->address;
+     }
+ #else
+-    buf = smartAlloc(GXGetTexBufferSize(304, 240, GX_TF_RGB565, GX_FALSE, 0), 3)->address;
++    buf = smartAllocCopy(GXGetTexBufferSize(304, 240, GX_TF_RGB565, GX_FALSE, 0), 3)->address;
+ #endif
+     GXSetTexCopySrc(0, 0, 608, 480);
+     GXSetTexCopyDst(304, 240, GX_TF_RGB565, GX_TRUE);
 diff --git a/src/effect/n64/eff_opuku_wcurtain_n64.c b/src/effect/n64/eff_opuku_wcurtain_n64.c
 index 4c0c2167..6b67bcfd 100644
 --- a/src/effect/n64/eff_opuku_wcurtain_n64.c
@@ -3884,6 +4901,19 @@ index ecd1b6e9..280bbc66 100644
      for (i = 0; i < 16; i++) {
          sprintf(print_buffer2, "r%-2d  = 0x%08x r%-2d  = 0x%08x\n",
                  i, context->gpr[i],
+diff --git a/src/event/evt_mobj.c b/src/event/evt_mobj.c
+index cc3b27c9..bc505d0c 100644
+--- a/src/event/evt_mobj.c
++++ b/src/event/evt_mobj.c
+@@ -3855,7 +3855,7 @@ static void kururing_capture(CameraId camId, MapObjectEntry* mobj) {
+     sysWaitDrawSync();
+     hh = ((u32)h >> 1) & 0x7fff;
+     ww = ((u32)w >> 1) & 0x7fff;
+-    mobj->paperTexData = smartAlloc(GXGetTexBufferSize(hh, ww, 6, 0, 0), 3);
++    mobj->paperTexData = smartAllocCopy(GXGetTexBufferSize(hh, ww, 6, 0, 0), 3);
+ #ifdef TARGET_PC
+     if (!mobj->paperTexData) {
+         memcpy(camGetPtr(camId), saved, sizeof(saved));
 diff --git a/src/himo.c b/src/himo.c
 index fa8fcb87..cd352544 100644
 --- a/src/himo.c
@@ -3940,6 +4970,55 @@ index f96bc942..2e6a7149 100644
      GXPosition3s16(x1, y0, 0);
  #else
      // FAKE: vertex 2 x written as u16 (same 16 bits) so its first extsh is the vertex 3 fontPos param, not a store temp
+diff --git a/src/memory.c b/src/memory.c
+index 4a42f5fe..471602cc 100644
+--- a/src/memory.c
++++ b/src/memory.c
+@@ -10,6 +10,7 @@
+ #include "system.h"
+ #include <dolphin/os.h>
+ #include <string.h>
++#include <stdlib.h>
+ #include "manager/dvdmgr.h"
+ #ifdef TARGET_PC
+ #include "port/companion_menu.h"
+@@ -850,6 +851,24 @@ static void portSmartAllocLogFail(const char* why, u32 size, u8 type) {
+ }
+ #endif
+ 
++#ifdef TTYD_GX_AURORA
++/* A block freed may still be being read by what is being drawn, so the next one waits for that. Not one that a copy of the
++ * picture goes in: nothing is written there by the game, and the renderer has its copies elsewhere and in their order.
++ * Rooms with such a copy a frame (a glare, a haze, a blur, the wind) lost the two threads' overlap. $TTYD_NO_COPY_OVERLAP */
++static BOOL sCopyAlloc;
++smartEntry* smartAllocCopy(u32 size, u8 type) {
++    static int on = -1;
++    smartEntry* e;
++    if (on < 0) {
++        on = getenv("TTYD_NO_COPY_OVERLAP") == NULL;
++    }
++    sCopyAlloc = on;
++    e = smartAlloc(size, type);
++    sCopyAlloc = FALSE;
++    return e;
++}
++#endif
++
+ /**
+  * Allocates size bytes (rounded to 32) in the smart heap, tagged with the auto-free group type.
+  * Tries the free space at the start and after each block;
+@@ -880,7 +899,11 @@ smartEntry* smartAlloc(u32 size, u8 type) {
+         smartAutoFree(3);
+     }
+ 
++#ifdef TTYD_GX_AURORA
++    if (wp->waitsync && !sCopyAlloc) {
++#else
+     if (wp->waitsync) {
++#endif
+         sysWaitDrawSync();
+         wp->waitsync = 0;
+     }
 diff --git a/src/sdk/DEMOInit.c b/src/sdk/DEMOInit.c
 index d463c8d3..e4fce379 100644
 --- a/src/sdk/DEMOInit.c
@@ -4015,6 +5094,62 @@ index d511654a..fbc3d54c 100644
      portChaosPad(Pad);       /* chaos mode's flipped controls (after the exchange: every game of a session alike; port/toggles.h) */
  #ifdef TTYD_BACKEND_AURORA
      portPartyPad(Pad); /* a party game up (the quiz, a card duel): its players' input, nothing for the game */
+diff --git a/src/sequence/seq_title.c b/src/sequence/seq_title.c
+index aa5093c9..664d3e92 100644
+--- a/src/sequence/seq_title.c
++++ b/src/sequence/seq_title.c
+@@ -504,6 +504,43 @@ static void titleWideSides(u32 id) {
+     GXSetVtxAttrFmt(GX_VTXFMT0, GX_VA_TEX0, GX_TEX_ST, GX_F32, 0);
+     GXLoadPosMtxImm(camGetPtr(CAMERA_2D)->view, 0);
+     GXSetCurrentMtx(0);
++#ifdef TTYD_GX_AURORA
++    /* ttyd-vita: no smear. The sky and the grass go on as in a mirror; between them, where the characters stand, the mirror
++     * would show them twice, so the free strip next to the edge goes out and back, wider, and fades into the other two. */
++    {
++        static const f32 strip[2] = {0.028f, 0.030f};
++        static const f32 rows[2][8] = { /* down the picture: opaque from-to, gone by; and the grass the other way */
++            {0.0f, 0.34f, 0.44f, 0.0f, 0.83f, 0.88f, 1.0f, 0.0f}, {0.0f, 0.32f, 0.42f, 0.0f, 0.83f, 0.88f, 1.0f, 0.0f}};
++        const GXColor sky = TITLE_SKY();
++        s32 k;
++#define SIDE_AT(x, u, v, a) \
++    GXPosition3f32(side * (x), hh - 2.0f * hh * (v), 0.0f); \
++    GXColor4u8(sky.r, sky.g, sky.b, (a)); \
++    GXTexCoord2f32(side < 0 ? (u) : 1.0f - (u), (v))
++#define SIDE_QUAD(x0, x1, u0, u1, v0, v1, a0, a1) \
++    GXBegin(GX_QUADS, GX_VTXFMT0, 4); \
++    SIDE_AT(x0, u0, v0, a0); \
++    SIDE_AT(x1, u1, v0, a0); \
++    SIDE_AT(x1, u1, v1, a1); \
++    SIDE_AT(x0, u0, v1, a1); \
++    GXEnd()
++        for (side = -1; side <= 1; side += 2) {
++            const s32 n = side < 0 ? 0 : 1;
++            const f32 half = (hw + e) / 2.0f, s = strip[n], far = (e - hw) / (2.0f * hw);
++            const f32* r = rows[n];
++            GXSetBlendMode(GX_BM_NONE, GX_BL_ONE, GX_BL_ZERO, GX_LO_CLEAR);
++            SIDE_QUAD(hw, half, 0.0f, s, 0.0f, 1.0f, 0xFF, 0xFF);
++            SIDE_QUAD(half, e, s, 0.0f, 0.0f, 1.0f, 0xFF, 0xFF);
++            GXSetBlendMode(GX_BM_BLEND, GX_BL_SRCALPHA, GX_BL_INVSRCALPHA, GX_LO_CLEAR);
++            for (k = 0; k < 2; k++) {
++                SIDE_QUAD(hw, e, 0.0f, far, r[k * 4], r[k * 4 + 1], k ? 0 : 0xFF, 0xFF);
++                SIDE_QUAD(hw, e, 0.0f, far, r[k * 4 + 1], r[k * 4 + 2], 0xFF, k ? 0xFF : 0);
++            }
++        }
++#undef SIDE_AT
++#undef SIDE_QUAD
++    }
++#else
+     for (side = -1; side <= 1; side += 2) {
+         /* u at the picture's edge column, clamped past it; in the picture's colour (the chapter's sky) */
+         const f32 u = side < 0 ? 0.0f : 1.0f;
+@@ -523,6 +560,7 @@ static void titleWideSides(u32 id) {
+         GXColor4u8(sky.r, sky.g, sky.b, 0xFF);
+         GXTexCoord2f32(u, 1.0f);
+     }
++#endif
+ }
+ #endif
+ 
 diff --git a/src/system.c b/src/system.c
 index 3f4cc9f7..91d2c6c9 100644
 --- a/src/system.c
