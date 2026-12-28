@@ -67,7 +67,8 @@ static void fatal(const char* what) {
 #endif
 
 extern "C" unsigned aurora_ttyd_counts[8]; // draws, vertices, copies, their pixels, waits (the renderer's and portGxDrain's)
-extern "C" int aurora_ttyd_auto_end;
+extern "C" int aurora_ttyd_auto_end, aurora_ttyd_texture_rest;
+extern "C" unsigned aurora_ttyd_texture_writes, aurora_ttyd_texture_rests;
 extern "C" void GXVitaAutoImmediateStats(uint32_t* out25);
 extern "C" void aurora_VILockAspectRatio(int width, int height);
 extern "C" void portGxForgetTextures(void);
@@ -116,7 +117,7 @@ extern "C" unsigned gPartsSent, gMapBatches[4]; // animdrv.c, mapdrv.c
 extern "C" unsigned gShadowBatches[2], gCrowdBatches[2]; // shadowdrv.c, extdrv.c
 extern "C" unsigned aurora_ttyd_xf_skipped(void);
 static void shadowStats() {
-    printf("[stats] shadows %u in %u rounds; crowd %u in %u; registers not repeated %u\n", gShadowBatches[0], gShadowBatches[1], gCrowdBatches[0], gCrowdBatches[1], aurora_ttyd_xf_skipped());
+    printf("[stats] shadows %u in %u rounds; crowd %u in %u; registers not repeated %u; textures written %u, rested %u\n", gShadowBatches[0], gShadowBatches[1], gCrowdBatches[0], gCrowdBatches[1], aurora_ttyd_xf_skipped(), aurora_ttyd_texture_writes, aurora_ttyd_texture_rests);
     gShadowBatches[0] = gShadowBatches[1] = gCrowdBatches[0] = gCrowdBatches[1] = 0;
 }
 extern "C" unsigned gPosePlans[4]; // animdrv.c: walks kept, made, parts drawn, parts outside the picture
@@ -177,6 +178,7 @@ extern "C" int portGxStart(int argc, char** argv) {
     aurora_vita_set_static_texture_reuse(textures);
     aurora_vita_set_material_bindings(textures);
 #endif
+    aurora_ttyd_texture_rest = getenv("TTYD_NO_FAST_TEXTURES") == nullptr; // (not all looked at again each frame)
     // characters, pictures and letters as native draws (a native draw is a short message to the renderer's thread)
     aurora_ttyd_auto_end = getenv("TTYD_NO_NATIVE_DRAWS") == nullptr;
     // ...and what they share worked out once

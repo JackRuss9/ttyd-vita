@@ -385,7 +385,7 @@ index 7633ec8..20c2c40 100644
  
  void GXSetScissorBoxOffset(s32 x_off, s32 y_off) {
 diff --git a/aurora-main/lib/dolphin/gx/GXVert.cpp b/aurora-main/lib/dolphin/gx/GXVert.cpp
-index 5f26767..abb0ab2 100644
+index 5f26767..4717933 100644
 --- a/aurora-main/lib/dolphin/gx/GXVert.cpp
 +++ b/aurora-main/lib/dolphin/gx/GXVert.cpp
 @@ -17,6 +17,21 @@ static GXVtxFmt sBeginVtxFmt = GX_VTXFMT0;
@@ -580,7 +580,7 @@ index 5f26767..abb0ab2 100644
 +extern "C" int GXTtydPartOk() {
 +  return aurora_ttyd_auto_end && aurora_ttyd_fast_models && !aurora::gx::fifo::in_display_list() && native_threaded();
 +}
-+static u8 s_partPacket[8 + sizeof(GXTtydPartHead) + 1024 * 36 + 3072 * 2] __attribute__((aligned(8)));
++static u8 s_partPacket[8 + sizeof(GXTtydPartHead) + 4096 * 36 + 9216 * 2] __attribute__((aligned(8)));
 +extern "C" void GXTtydPartEnd(u32 nv, u32 ni, const u16* idx) { // (the counts given to GXTtydPartBegin, or fewer corners)
 +  auto* h = reinterpret_cast<GXTtydPartHead*>(s_partPacket + 8);
 +  h->nv = u16(nv);
@@ -713,6 +713,19 @@ index 8d66470..da6f38c 100644
 +#if defined(TWW_GXM_RUNTIME_SHADERS) || defined(TTYD_PC_N2D)
  const TextureBindGroup* reuse_static_bind_group(BindGroupRef id) noexcept;
  #endif
+ 
+diff --git a/aurora-main/lib/gfx/tex_copy_format_contract.hpp b/aurora-main/lib/gfx/tex_copy_format_contract.hpp
+index d325111..7e7aa42 100644
+--- a/aurora-main/lib/gfx/tex_copy_format_contract.hpp
++++ b/aurora-main/lib/gfx/tex_copy_format_contract.hpp
+@@ -16,7 +16,7 @@ inline constexpr std::string_view Z16FragmentShader = R"(
+ void main() {
+     uvec4 depth_bytes = sample_depth_copy(v_uv);
+     float i = f32(depth_bytes.r) / 255.0;
+-    frag_color = vec4f(i, i, i, 1.0);
++    frag_color = vec4f(i, i, i, f32(depth_bytes.g) / 255.0);
+ }
+ )";
  
 diff --git a/aurora-main/lib/gfx/texture.cpp b/aurora-main/lib/gfx/texture.cpp
 index 2a1887c..056192e 100644
@@ -931,7 +944,7 @@ index 6d26802..78429bb 100644
    if (!aurora::native_frame_drawing_allowed() || !geometry.index_count)
      return;
 diff --git a/aurora-main/lib/gx/command_processor.cpp b/aurora-main/lib/gx/command_processor.cpp
-index c4cbc68..52d5b6d 100644
+index c4cbc68..88b206b 100644
 --- a/aurora-main/lib/gx/command_processor.cpp
 +++ b/aurora-main/lib/gx/command_processor.cpp
 @@ -37,6 +37,9 @@
@@ -1382,7 +1395,19 @@ index c4cbc68..52d5b6d 100644
  // 03.13 NATIVE 2D (GXAurora.h GXVitaNativeQuad). A HUD quad costs the GX path a pipeline lookup,
  // a uniform block, its vertex arrays and a recorded GX draw (~50 us on this thread); here it is its
  // texture binding and 4 clip-space vertices, and runs of quads with the same texture and state join
-@@ -6906,15 +7158,17 @@ static std::atomic<u32> s_fogQuads{0}, s_noTexQuads{0};
+@@ -6577,7 +6829,10 @@ static void vita_native_quads(GXVitaNativeQuadData* ins, u32 n, u32 test, const
+   if (n == 0)
+     return;
+   // What the program has to do (gl::draw_native_2d).
+-  u8 kind = vb ? 1 : 0;
++  // (ttyd-vita: colours that change from corner to corner too, when the quad has no other)
++  u8 kind = 0;
++  for (u32 q = 0; vb && q < (mesh ? 1 : n) && !kind; ++q)
++    kind = (mesh ? mesh->v[0] : ins[q].v[0]).color != 0xFFFFFFFFu || (ins[q].params & 0xFFFF00FFu) != 0;
+   if (test) {
+     bool range = false;
+     test = vita_n2d_range(test, range);
+@@ -6906,15 +7161,17 @@ static std::atomic<u32> s_fogQuads{0}, s_noTexQuads{0};
  // its black and white: the TEV output is linear in them, the fog too (alpha untouched).
  extern "C" int aurora_vita_fast_smoke;
  int aurora_vita_fast_smoke = 1; // 04.17 vita_menu.cpp FAST SMOKE
@@ -1403,7 +1428,7 @@ index c4cbc68..52d5b6d 100644
      f = ::aurora::gx::vita_fog_uniform();
      const bool flip = (vp.znear <= vp.zfar) == UseReversedZ;
      proj = g_gxState.proj;
-@@ -8213,16 +8467,568 @@ extern "C" void GXVitaImmLitStats(unsigned long long* out5) {
+@@ -8213,16 +8470,571 @@ extern "C" void GXVitaImmLitStats(unsigned long long* out5) {
  }
  
  static bool vita_native_depth_filter(const u8* quad, u32 per, bool hasMtx); // 04.05
@@ -1737,9 +1762,11 @@ index c4cbc68..52d5b6d 100644
 +  }
 +  if (fog)
 +    vita_fog_vertices(view, false, black, white, nv, s_tevGen ^ s_rasterGen * 2654435761u);
-+  // --- what the program has to do (vita_native_quads)
++  // --- what the program has to do (vita_native_quads): the small one, unless the test is no range. (The colours change
++  // from corner to corner, and it mixes them as the big one does. The big one is some ten times its length: with it a crowd
++  // of 400 kept the graphics chip 50 ms.)
 +  u32 testNow = test;
-+  u8 kind = 1;
++  u8 kind = 0;
 +  if (testNow) {
 +    bool range = false;
 +    testNow = vita_n2d_range(testNow, range);
@@ -1748,6 +1775,7 @@ index c4cbc68..52d5b6d 100644
 +      return true;
 +    }
 +    kind |= testNow ? 2 : 0;
++    kind |= range ? 0 : 1;
 +  }
 +  set_raster();
 +  if (ras.index < 0) {
@@ -1973,7 +2001,7 @@ index c4cbc68..52d5b6d 100644
        vita_native_depth_filter(quads, 20 + (hasColor ? 4 : 0) + (hasMtx ? 4 : 0) + (hasNrm ? 12 : 0), hasMtx)) // 04.05
      return true;
    bool lit = false;
-@@ -8300,7 +9106,7 @@ static bool vita_native_immediate(const u8* quads, u32 nq, u32 flags, u32& why)
+@@ -8300,7 +9112,7 @@ static bool vita_native_immediate(const u8* quads, u32 nq, u32 flags, u32& why)
        }
        float vc[4] = {1.f, 1.f, 1.f, 1.f};
        if (hasColor) {
@@ -1982,7 +2010,7 @@ index c4cbc68..52d5b6d 100644
          vc[0] = float(c >> 24) / 255.f;
          vc[1] = float((c >> 16) & 255) / 255.f;
          vc[2] = float((c >> 8) & 255) / 255.f;
-@@ -8313,17 +9119,17 @@ static bool vita_native_immediate(const u8* quads, u32 nq, u32 flags, u32& why)
+@@ -8313,17 +9125,17 @@ static bool vita_native_immediate(const u8* quads, u32 nq, u32 flags, u32& why)
        }
        const PnMtx* pm = &cur;
        if (hasMtx) {
@@ -2003,7 +2031,7 @@ index c4cbc68..52d5b6d 100644
          const auto& n = pm->nrm;
          nrm[0] = n.m0.m[0] * nx + n.m0.m[1] * ny + n.m0.m[2] * nz;
          nrm[1] = n.m1.m[0] * nx + n.m1.m[1] * ny + n.m1.m[2] * nz;
-@@ -8510,10 +9316,10 @@ static bool vita_native_immediate(const u8* quads, u32 nq, u32 flags, u32& why)
+@@ -8510,10 +9322,10 @@ static bool vita_native_immediate(const u8* quads, u32 nq, u32 flags, u32& why)
      u32* vw = allW + i * 4;
      for (int k = 0; k < 4; ++k) {
        const u8* v = quads + (i * 4 + k) * per;
@@ -2016,7 +2044,7 @@ index c4cbc68..52d5b6d 100644
          const auto& m = g_gxState.pnMtx[idx < MaxPnMtx ? idx : 0].pos;
          const float x2 = m.m0.m[0] * x + m.m0.m[1] * y + m.m0.m[2] * z + m.m0.m[3];
          const float y2 = m.m1.m[0] * x + m.m1.m[1] * y + m.m1.m[2] * z + m.m1.m[3];
-@@ -8525,7 +9331,7 @@ static bool vita_native_immediate(const u8* quads, u32 nq, u32 flags, u32& why)
+@@ -8525,7 +9337,7 @@ static bool vita_native_immediate(const u8* quads, u32 nq, u32 flags, u32& why)
        in.v[k].x = x;
        in.v[k].y = y;
        in.v[k].z = z;
@@ -2137,7 +2165,7 @@ index f16835b..02d66ba 100644
  // Internal buffer inspection
  const uint8_t* get_buffer_data();
 diff --git a/aurora-main/lib/gx/gx.cpp b/aurora-main/lib/gx/gx.cpp
-index 57dabc5..1e6b28c 100644
+index 57dabc5..d092dd2 100644
 --- a/aurora-main/lib/gx/gx.cpp
 +++ b/aurora-main/lib/gx/gx.cpp
 @@ -385,6 +385,18 @@ static u64 digest_source_bytes(const void* data, size_t size) noexcept {
@@ -2168,7 +2196,31 @@ index 57dabc5..1e6b28c 100644
    };
  }
  
-@@ -1342,6 +1354,38 @@ void clear_copy_texture_cache() noexcept {
+@@ -1291,7 +1303,23 @@ static void prune_idle_texture_caches() noexcept {
+   }
+ }
+ 
++// ttyd-vita: this game has every texture forgotten each frame (GXInvalidateTexAll in DEMOBeforeRender), and each was then
++// found again and its bytes hashed. The game counts what it writes that a texture could be (files read, DCFlushRange, which
++// the GameCube needs before the graphics chip sees anything): with nothing written they stay as they are. All the same,
++// they are looked at again once in 256 times.
++extern "C" unsigned aurora_ttyd_texture_writes, aurora_ttyd_texture_rests;
++extern "C" int aurora_ttyd_texture_rest;
++unsigned aurora_ttyd_texture_writes, aurora_ttyd_texture_rests;
++int aurora_ttyd_texture_rest = 1;
+ void invalidate_static_texture_cache() noexcept {
++  static unsigned seen, quiet;
++  const unsigned writes = __atomic_load_n(&aurora_ttyd_texture_writes, __ATOMIC_ACQUIRE);
++  if (aurora_ttyd_texture_rest && writes == seen && ++quiet < 256) {
++    ++aurora_ttyd_texture_rests;
++    return;
++  }
++  seen = writes;
++  quiet = 0;
+   bump_texture_state();
+   // Nothing has been marked reusable since the last bump, so every entry in every tier is already stale at the current revision.
+   if (s_textureCacheStamps == 0) {
+@@ -1342,6 +1370,38 @@ void clear_copy_texture_cache() noexcept {
    }
  }
  
@@ -2207,7 +2259,7 @@ index 57dabc5..1e6b28c 100644
  void clear_display_copy_cache() noexcept {
    g_gxState.displayCopyTexture.reset();
    g_gxState.displayCopyWidth = 0;
-@@ -1406,6 +1450,17 @@ void evict_copy_texture(const void* dest) noexcept {
+@@ -1406,6 +1466,17 @@ void evict_copy_texture(const void* dest) noexcept {
    }
  }
  
@@ -2225,7 +2277,7 @@ index 57dabc5..1e6b28c 100644
  static void mark_copy_texture_cache_changed() noexcept {
    bump_texture_state();
    ++s_copyTextureStateRevision;
-@@ -1475,12 +1530,18 @@ GXState::CopyTextureRef* find_copy_texture_for_texobj(const GXTexObj_& obj) noex
+@@ -1475,12 +1546,18 @@ GXState::CopyTextureRef* find_copy_texture_for_texobj(const GXTexObj_& obj) noex
      return nullptr;
    }
  
@@ -2246,7 +2298,7 @@ index 57dabc5..1e6b28c 100644
    if (exact != g_gxState.copyTextures.end() && copy_ref_matches_texobj(exact->second, obj)) {
      mark_copy_texture_sampled(obj.data, exact->second);
      return &exact->second;
-@@ -1962,7 +2023,7 @@ gfx::PipelinePtr build_pipeline(const PipelineConfig& config, gl::ProgramPtr pro
+@@ -1962,7 +2039,7 @@ gfx::PipelinePtr build_pipeline(const PipelineConfig& config, gl::ProgramPtr pro
    });
  }
  
@@ -2255,7 +2307,7 @@ index 57dabc5..1e6b28c 100644
  // 03.13 NATIVE 2D: the fixed-function state a GX draw would get from build_pipeline, taken from
  // the current GX state, for draws that bypass the pipeline (one fixed program, no uniforms).
  gl::RasterState vita_current_raster(u32& dstAlpha) noexcept {
-@@ -2321,7 +2382,7 @@ static TextureBindGroupCacheKey make_texture_bind_group_cache_key(const ShaderIn
+@@ -2321,7 +2398,7 @@ static TextureBindGroupCacheKey make_texture_bind_group_cache_key(const ShaderIn
  
      const u32 refState = (tex.ref->isReplacement ? 1u : 0u) | (tex.ref->hasArbitraryMips ? 2u : 0u) |
                           (tex.ref->mipCount << 8);
@@ -2264,7 +2316,7 @@ index 57dabc5..1e6b28c 100644
                                        tex.texObj.mode1, refState);
    }
  
-@@ -2445,6 +2506,57 @@ GXBindGroups build_bind_groups(const ShaderInfo& info
+@@ -2445,6 +2522,80 @@ GXBindGroups build_bind_groups(const ShaderInfo& info
    return bindGroups;
  }
  
@@ -2277,18 +2329,36 @@ index 57dabc5..1e6b28c 100644
 +    u64 validation = 0, copies = 0;
 +    u64 epoch = UINT64_MAX;
 +    u32 frame = UINT32_MAX;
++    u64 texture = 0; // its serial
 +    GXBindGroups groups{};
 +  };
-+  static Kept kept[256];
++  static Kept kept[512];
 +  const TextureResolveIdentity identity = make_texture_resolve_identity(g_gxState.loadedTextures[0]);
 +  const u32 frame = gfx::current_frame();
-+  auto& k = kept[((identity.texObjId * 2654435761u) ^ (u32(uintptr_t(identity.data) >> 5) * 40503u) ^ identity.tlutObjId * 97u) >> 24];
++  auto& k = kept[((identity.texObjId * 2654435761u) ^ (u32(uintptr_t(identity.data) >> 5) * 40503u) ^ identity.tlutObjId * 97u) >> 23];
 +  const u64 epoch = gfx::staging_epoch();
 +  if (k.frame == frame && k.epoch == epoch && k.validation == s_staticTextureCacheValidationRevision && k.copies == s_copyTextureStateRevision &&
 +      k.identity == identity) {
 +    out = k.groups;
 +    return true;
 +  }
++  // Another frame, or something was copied or written meanwhile: the texture may be found again, but the group made with it
++  // is good for as long as the texture is that one. (It was made and hashed twice for every part of every character.)
++  const auto again = [&] {
++    const auto* group = gfx::reuse_static_bind_group(k.groups.textureBindGroup);
++    if (group == nullptr)
++      return false;
++    k.groups.resolvedTextureBindGroup = group;
++    k.validation = s_staticTextureCacheValidationRevision;
++    k.copies = s_copyTextureStateRevision;
++    k.frame = frame;
++    k.epoch = epoch;
++    out = k.groups;
++    return true;
++  };
++  const bool same = k.frame != UINT32_MAX && k.texture != 0 && k.identity == identity;
++  if (same && k.validation == s_staticTextureCacheValidationRevision && k.copies == s_copyTextureStateRevision && again())
++    return true;
 +  static const ShaderInfo info = [] {
 +    ShaderInfo i{};
 +    i.sampledTextures.set(0);
@@ -2297,6 +2367,10 @@ index 57dabc5..1e6b28c 100644
 +  resolve_sampled_textures(info);
 +  if (!g_gxState.textures[0])
 +    return false;
++  const auto& bound = g_gxState.textures[0].ref;
++  const u64 serial = bound && !bound->isRenderTarget && !bound->hasArbitraryMips ? u64(bound->serial) : 0;
++  if (same && serial != 0 && k.texture == serial && again())
++    return true;
 +  GXBindGroups groups = build_bind_groups(info);
 +  const auto* src = groups.resolvedTextureBindGroup;
 +  if (src == nullptr)
@@ -2309,6 +2383,7 @@ index 57dabc5..1e6b28c 100644
 +  if (groups.resolvedTextureBindGroup == nullptr)
 +    return false;
 +  k.identity = identity;
++  k.texture = serial;
 +  k.validation = s_staticTextureCacheValidationRevision;
 +  k.copies = s_copyTextureStateRevision;
 +  k.frame = frame;

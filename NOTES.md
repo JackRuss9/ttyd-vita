@@ -190,7 +190,22 @@ renderizador de 37 a 31, pero el fotograma sigue al renderizador. Lo que quedaba
   personaje del camino rápido. `[parts]` en el registro dice quién no va entero y por qué.
 - Filtro de registros XF y del índice de matriz en el hilo del juego (`fifo::write_xf`); se olvida en cada fotograma y con listas que los escriban.
 
+## Prueba 14 en consola
+Mediana de fps: gor_01 32 (29), gor_02 59 (44). gor_00 con los 400 soldados 14 (antes 36): el tiempo era del chip gráfico (50 ms de `task`). Todo lo
+que pasaba por `fastmodel::send` usaba el programa nativo completo (dos texturas, comparación de alfa general), no el pequeño. Lo mismo pasaba en las
+cortinas y en el papel que tapa la pantalla.
+
+## Cambios de la prueba 15
+- Programa pequeño (11/12) también cuando el color cambia de una esquina a otra; el completo solo si la prueba de alfa no es un intervalo. En el registro,
+  "programs N whole, N small, N with a test".
+- Texturas: el juego las invalida todas en cada fotograma (GXInvalidateTexAll) y se volvían a buscar y a resumir. Ahora solo si se ha escrito algo
+  (DCFlushRange, lecturas del disco y de la ARAM) o una de cada 256 veces. El grupo de texturas de cada pieza se conserva entre fotogramas.
+- Telón (OFF_d_maku, 756 tiras) como una sola pieza; antes unos 1.500 cuadriláteros por fotograma.
+- `mapReCalcMatrix` solo si algo se ha movido; lecturas adelantadas en las listas del mapa; planes de personaje sin recorrer los 64.
+- Sombra de la valla de gor_02: la rampa de 16 bits de shadowdrv.c se escribía con los bytes al revés, y la copia Z16 perdía el byte bajo.
+- Título en 4:3 con negro a los lados. Trucos nuevos: 100 puntos por combate, ataque, guardia y superguardia automáticos.
+
 ## Siguiente
 - effStarStoneDisp_1/2 y effConfettiDisp en un mensaje por malla.
-1. Ver en consola lo que gana la prueba 14; después, lo que quede de `marioStDisp` y `animPoseDrawMtx`.
+1. Ver en consola lo que gana la prueba 15; después, lo que quede de `marioStDisp` y `animPoseDrawMtx`.
 2. Estados guardados, imágenes de LiveArea, programas USA y JPN.

@@ -1,5 +1,5 @@
 diff --git a/CMakeLists.txt b/CMakeLists.txt
-index d57312b9..42d99434 100644
+index d57312b9..c0626b4e 100644
 --- a/CMakeLists.txt
 +++ b/CMakeLists.txt
 @@ -32,6 +32,9 @@ if(NOT DEFINED CMAKE_PROJECT_TOP_LEVEL_INCLUDES AND NOT "$ENV{PAPERCUT_NODEPCACH
@@ -62,7 +62,7 @@ index d57312b9..42d99434 100644
      # Hardware-independent SDK sources that build unchanged on PC.
      # The matrix library: Aurora's (headless_mtx, below), so the game's
      # arithmetic rounds as on Aurora and a run plays out the same on both
-@@ -1120,6 +1152,11 @@ endforeach()
+@@ -1120,6 +1152,13 @@ endforeach()
  # An object library so every MusyX symbol is in the executable for the RELs.
  add_library(musyx_pc OBJECT ${TTYD_MUSYX_SOURCES})
  ttyd_game_target(musyx_pc)
@@ -70,11 +70,13 @@ index d57312b9..42d99434 100644
 +    # (the sound draws nothing: the SDK's own headers, as its "bool" is not C99's)
 +    target_include_directories(musyx_pc BEFORE PRIVATE ${CMAKE_SOURCE_DIR}/libs/dolsdk2004/include)
 +    target_compile_options(musyx_pc PRIVATE -UTTYD_GX_AURORA)
++    # its buffers are no textures (port/src/headless/sdk/os_pc.c counts what is flushed)
++    target_compile_definitions(musyx_pc PRIVATE DCFlushRange=DCFlushRangeNoSync DCStoreRange=DCStoreRangeNoSync)
 +endif()
  # Quote-only: musyx/sal.h must not shadow the system <sal.h> (MSVC vcruntime.h).
  target_compile_options(musyx_pc PRIVATE -iquote ${CMAKE_SOURCE_DIR}/libs/musyx/include/musyx)
  if(TTYD_BACKEND STREQUAL "aurora")
-@@ -1153,7 +1190,7 @@ if(TTYD_BACKEND STREQUAL "aurora")
+@@ -1153,7 +1192,7 @@ if(TTYD_BACKEND STREQUAL "aurora")
      set_source_files_properties(${CMAKE_SOURCE_DIR}/libs/lua/src/ltable.c ${CMAKE_SOURCE_DIR}/libs/lua/src/lstring.c
          PROPERTIES COMPILE_DEFINITIONS LUA_PORT_POINTER_HASH=1)
      target_compile_definitions(lua PRIVATE _CRT_SECURE_NO_WARNINGS=1)
@@ -83,7 +85,7 @@ index d57312b9..42d99434 100644
  endif()
  
  # Opus: the decoder only, from RFC 6716's reference implementation (libs/opus_rfc6716, BSD licence in its
-@@ -1173,7 +1210,7 @@ else()
+@@ -1173,7 +1212,7 @@ else()
      target_compile_definitions(ttyd_opus PRIVATE OPUS_BUILD VAR_ARRAYS)
      target_compile_options(ttyd_opus PRIVATE -w)
  endif()
@@ -92,7 +94,7 @@ index d57312b9..42d99434 100644
  
  # Recomp Achievements' library (libs/rl_achievements, v1.2.0 of github.com/elripalda/RecompAchievements, its own
  # licence in LICENSE, with cJSON and rcheevos' runtime under MIT; docs/THIRD_PARTY.md): the achievements earned, told
-@@ -1198,7 +1235,7 @@ elseif(NOT EMSCRIPTEN)
+@@ -1198,7 +1237,7 @@ elseif(NOT EMSCRIPTEN)
      find_package(Threads REQUIRED)
      target_link_libraries(ttyd_rl_ach PUBLIC Threads::Threads)
  endif()
@@ -101,7 +103,7 @@ index d57312b9..42d99434 100644
  
  # libvpx 1.15.2's VP9 decoder (libs/libvpx, BSD licence in its LICENSE, with its PATENTS grant; docs/THIRD_PARTY.md):
  # the remake's movies from the player's own dump (port/src/aurora/remake_movie_aurora.c, port/remake_movie.h).
-@@ -1219,7 +1256,7 @@ if(TTYD_BACKEND STREQUAL "aurora")
+@@ -1219,7 +1258,7 @@ if(TTYD_BACKEND STREQUAL "aurora")
          find_package(Threads REQUIRED)
          target_link_libraries(ttyd_vpx PRIVATE Threads::Threads)
      endif()
@@ -110,7 +112,7 @@ index d57312b9..42d99434 100644
  endif()
  
  # Save states (port/src/aurora/savestate_aurora.c; Aurora with static RELs):
-@@ -1362,6 +1399,10 @@ if(TTYD_HEADLESS_AURORA_MTX)
+@@ -1362,6 +1401,10 @@ if(TTYD_HEADLESS_AURORA_MTX)
      if(NOT MSVC)
          target_compile_options(headless_mtx PRIVATE -ffp-contract=off)
      endif()
@@ -121,7 +123,7 @@ index d57312b9..42d99434 100644
      target_link_libraries(ttyd PRIVATE headless_mtx)
  endif()
  # TTYD_HEADLESS_LTO (headless, clang): link-time optimization of the game's
-@@ -3311,3 +3352,15 @@ if(TTYD_SETTINGS_LAYOUT_CHECK AND TTYD_BACKEND STREQUAL "aurora" AND NOT CMAKE_C
+@@ -3311,3 +3354,15 @@ if(TTYD_SETTINGS_LAYOUT_CHECK AND TTYD_BACKEND STREQUAL "aurora" AND NOT CMAKE_C
          COMMAND $<TARGET_FILE:ttyd> --settings-layout-check
          COMMENT "Checking every setting has its place (settings_layout.cpp)")
  endif()
@@ -717,22 +719,44 @@ index 912b47a9..6694e815 100644
      const CoolEntry* e;
      if (data == NULL || !portFunOn(PORT_FUN_COOL)) {
 diff --git a/port/src/common/gameplus2_pc.c b/port/src/common/gameplus2_pc.c
-index 9ce91530..9fcd05f1 100644
+index 9ce91530..f12d3c68 100644
 --- a/port/src/common/gameplus2_pc.c
 +++ b/port/src/common/gameplus2_pc.c
-@@ -964,6 +964,12 @@ int portBattleCoins(int coins) {
+@@ -964,6 +964,15 @@ int portBattleCoins(int coins) {
  
  int portBattleExp(int exp) {
      int r = multiplied(exp, "exp_multiplier");
 +#ifdef __vita__
 +    {
-+        extern int gVitaExpTimes; /* the cheats menu (vita_menu.c) */
++        extern int gVitaExp100, gVitaExpTimes; /* the cheats menu (vita_menu.c) */
 +        r *= gVitaExpTimes;
++        if (gVitaExp100) {
++            r = 100; /* (a level each battle) */
++        }
 +    }
 +#endif
      /* an Archipelago seed's Experience Multiplier (the apworld's experience_multiplier, a percent: 0 to 1000) */
      const int percent = portApNativeOption(PORT_AP_OPT_EXP_PERCENT);
      if (percent != 100 && percent >= 0) {
+diff --git a/port/src/common/gameplus_pc.c b/port/src/common/gameplus_pc.c
+index 216ff839..3bd7c1ff 100644
+--- a/port/src/common/gameplus_pc.c
++++ b/port/src/common/gameplus_pc.c
+@@ -140,6 +140,14 @@ int portGameplus(const char* key) {
+         if (portDojoRunning()) {
+             return 0;
+         }
++#ifdef __vita__
++        { /* the cheats menu (vita_menu.c) */
++            extern int gVitaAutoAttack, gVitaAutoGuard;
++            if (key[3] == 'a' ? gVitaAutoAttack : gVitaAutoGuard) {
++                return 2;
++            }
++        }
++#endif
+         /* story mode's battles (port/include/port/rules.h): their action commands and guards automatic */
+         if (portStoryModeBattle() || portOneSwitchAutoCommands()) {
+             return 2; /* (and one-switch play's: port/include/port/one_switch.h) */
 diff --git a/port/src/common/gx_arrays_pc.c b/port/src/common/gx_arrays_pc.c
 index 3d8fccfd..cde4d5c6 100644
 --- a/port/src/common/gx_arrays_pc.c
@@ -1889,8 +1913,25 @@ index a418fd03..e3855fb6 100644
      if (sMode < 0) {
          const char* v = getenv("TTYD_TEST_UNDRAWN");
          sMode = v != NULL ? atoi(v) : 0;
+diff --git a/port/src/headless/sdk/ar_pc.c b/port/src/headless/sdk/ar_pc.c
+index 235cc0a2..ebe52fe2 100644
+--- a/port/src/headless/sdk/ar_pc.c
++++ b/port/src/headless/sdk/ar_pc.c
+@@ -79,6 +79,12 @@ void ARQPostRequest(ARQRequest* request, u32 owner, u32 type, u32 priority, ARQA
+         memcpy(sAram + dest, (void*)(uintptr_t)source, length);
+     } else {
+         memcpy((void*)(uintptr_t)dest, sAram + source, length);
++#ifdef TTYD_GX_AURORA
++        {
++            void portTextureWrite(u32 nBytes); /* os_pc.c */
++            portTextureWrite(length);
++        }
++#endif
+     }
+     if (callback != NULL) {
+         callback((ARQAddr)request);
 diff --git a/port/src/headless/sdk/dvd_pc.c b/port/src/headless/sdk/dvd_pc.c
-index b46c7c80..5272a908 100644
+index b46c7c80..69cbc685 100644
 --- a/port/src/headless/sdk/dvd_pc.c
 +++ b/port/src/headless/sdk/dvd_pc.c
 @@ -17,7 +17,9 @@
@@ -2015,8 +2056,32 @@ index b46c7c80..5272a908 100644
          atomic_flag_clear_explicit(&sIsoLock, memory_order_release);
          fileInfo->cb.transferredSize = (u32)got;
          fileInfo->cb.state = 0;
+@@ -522,13 +582,22 @@ static s32 readEntry(DVDFileInfo* fileInfo, void* addr, s32 length, s32 offset)
+     return (s32)got;
+ }
+ 
++#ifdef TTYD_GX_AURORA
++void portTextureWrite(u32 nBytes); /* os_pc.c */
++#else
++#define portTextureWrite(n) ((void)0)
++#endif
++
+ s32 DVDReadPrio(DVDFileInfo* fileInfo, void* addr, s32 length, s32 offset, s32 prio) {
+-    return readEntry(fileInfo, addr, length, offset);
++    const s32 result = readEntry(fileInfo, addr, length, offset);
++    portTextureWrite((u32)length);
++    return result;
+ }
+ 
+ BOOL DVDReadAsyncPrio(DVDFileInfo* fileInfo, void* addr, s32 length, s32 offset,
+                       DVDCallback callback, s32 prio) {
+     s32 result = readEntry(fileInfo, addr, length, offset);
++    portTextureWrite((u32)length);
+     fileInfo->callback = callback;
+     if (callback != NULL) {
+         callback(result, fileInfo);
 diff --git a/port/src/headless/sdk/os_pc.c b/port/src/headless/sdk/os_pc.c
-index 8e5cc25a..83b5bf02 100644
+index 8e5cc25a..240bff6a 100644
 --- a/port/src/headless/sdk/os_pc.c
 +++ b/port/src/headless/sdk/os_pc.c
 @@ -26,7 +26,11 @@ u32 OSGetSoundMode(void) { return (u32)*soundModeSetting(); }
@@ -2079,6 +2144,31 @@ index 8e5cc25a..83b5bf02 100644
      if (fast()) {
          sVirtual += OSMicrosecondsToTicks(1);
          return sBase + sVirtual;
+@@ -286,9 +330,21 @@ BOOL OSRestoreInterrupts(BOOL level) { return level; }
+ 
+ /* No incoherent caches or DMA engines on PC. */
+ void DCInvalidateRange(void* addr, u32 nBytes) {}
+-void DCFlushRange(void* addr, u32 nBytes) {}
+-void DCStoreRange(void* addr, u32 nBytes) {}
+-void DCFlushRangeNoSync(void* addr, u32 nBytes) {}
++#ifdef TTYD_GX_AURORA
++/* What is written that a texture could be: the renderer looks at its textures again only after it (gx.cpp). */
++extern unsigned aurora_ttyd_texture_writes;
++void portTextureWrite(u32 nBytes) {
++    if (nBytes >= 32) {
++        __atomic_fetch_add(&aurora_ttyd_texture_writes, 1, __ATOMIC_RELEASE);
++    }
++}
++#define FLUSHED portTextureWrite(nBytes)
++#else
++#define FLUSHED
++#endif
++void DCFlushRange(void* addr, u32 nBytes) { FLUSHED; }
++void DCStoreRange(void* addr, u32 nBytes) { FLUSHED; }
++void DCFlushRangeNoSync(void* addr, u32 nBytes) {} /* (these two only the sound uses) */
+ void DCStoreRangeNoSync(void* addr, u32 nBytes) {}
+ void ICInvalidateRange(void* addr, u32 nBytes) {}
+ void LCEnable(void) {}
 diff --git a/port/src/headless/sdk/pad_pc.c b/port/src/headless/sdk/pad_pc.c
 index 4af37894..2b6cfca3 100644
 --- a/port/src/headless/sdk/pad_pc.c
@@ -2480,6 +2570,33 @@ index fc80ada1..285a647a 100644
      GXEnd();
  #endif
  }
+diff --git a/src/battle/battle_ac.c b/src/battle/battle_ac.c
+index 5536f1a6..3b0c8e81 100644
+--- a/src/battle/battle_ac.c
++++ b/src/battle/battle_ac.c
+@@ -33,6 +33,9 @@ static s32 BattleACPadCheckRecordTrigger(s32 chan, s32 mask);
+ void portAcCueUpdate(BattleWork* wp); /* port/src/common/ac_cue_pc.c */
+ void portAcCueJudged(int kind, int result);
+ BattleWorkPad* portSecondPlayerGuardPad(BattleUnit* unit); /* port/src/common/second_player_pc.c */
++#ifdef __vita__
++extern int gVitaAutoSuperguard;
++#endif
+ static BattleWorkPad* sGuardPad; /* the pad record this guard is judged from (NULL: actionCommands.pad) */
+ static s32 sGuardShift; /* frames back the guard's window is read: a PM64 enemy's drawn touch before its host's hit */
+ static s32 sPm64JudgeBack; /* ... kept for the cue's learning (portAcCueJudged) */
+@@ -393,7 +396,11 @@ s32 PORT_HOOKABLE(BattleActionCommandCheckDefence)(BattleUnit* unit, BattleWeapo
+             --;
+             done = 1;
+             wp->actionCommands.defenseResult = 5;
+-        } else if (unit->badgesEquipped.AutoCommand) {
++        } else if (unit->badgesEquipped.AutoCommand
++#ifdef __vita__
++                   || gVitaAutoSuperguard /* the cheats menu (vita_menu.c) */
++#endif
++        ) {
+             done = 1;
+             wp->actionCommands.defenseResult = 5;
+         } else {
 diff --git a/src/battle/battle_audience.c b/src/battle/battle_audience.c
 index bf2895ae..ac0fba16 100644
 --- a/src/battle/battle_audience.c
@@ -2494,7 +2611,7 @@ index bf2895ae..ac0fba16 100644
      do {                            \
          f32 _x = (x);               \
 diff --git a/src/driver/animdrv.c b/src/driver/animdrv.c
-index 9b1210f3..24eb7e2c 100644
+index 9b1210f3..1d139ad8 100644
 --- a/src/driver/animdrv.c
 +++ b/src/driver/animdrv.c
 @@ -54,6 +54,7 @@ static int portWalkTraceOn(void) {
@@ -2911,7 +3028,7 @@ index 9b1210f3..24eb7e2c 100644
                      for (jj = 0; jj < drawCallCount; jj++, drawCall++) {
                          s32 fd2;
                          u16 cnt2;
-@@ -7274,6 +7480,523 @@ static inline f32 _animCamAngle(void) {
+@@ -7274,6 +7480,546 @@ static inline f32 _animCamAngle(void) {
  #endif
  }
  
@@ -2934,6 +3051,7 @@ index 9b1210f3..24eb7e2c 100644
 +} PosePlan;
 +static PosePlan* sPlans;
 +static PosePlan* sPlanNow;
++static u8 sPlanAt[256]; /* where a pose's was last */
 +static u32 sPlanUse;
 +unsigned int gPosePlans[4]; /* kept, made, parts drawn, parts outside the picture (the log) */
 +
@@ -3010,6 +3128,7 @@ index 9b1210f3..24eb7e2c 100644
 +static PartFile sPartFiles[PART_FILES];
 +static PartFile* sPartFile; /* the pose's being drawn, or NULL */
 +static u32 sPartUse;
++static s32 sPartLast;
 +static struct {
 +    s32 cull;
 +    BOOL texgen;
@@ -3039,7 +3158,10 @@ index 9b1210f3..24eb7e2c 100644
 +    key[9] = (u32)(uintptr_t)data->texVtxBuffer;
 +    key[10] = (u32)data->shapeCount;
 +    key[11] = (u32)data->clr0Num ^ (u32)data->texVtxNum << 16;
-+    for (i = 0; i < PART_FILES; i++) {
++    if (sPartFiles[sPartLast].data == data) { /* (a character's passes and its like come together) */
++        f = &sPartFiles[sPartLast];
++    }
++    for (i = 0; f == NULL && i < PART_FILES; i++) {
 +        if (sPartFiles[i].data == data) {
 +            f = &sPartFiles[i];
 +            break;
@@ -3069,6 +3191,7 @@ index 9b1210f3..24eb7e2c 100644
 +        }
 +    }
 +    f->used = ++sPartUse;
++    sPartLast = (s32)(f - sPartFiles);
 +    return f;
 +}
 +
@@ -3084,6 +3207,7 @@ index 9b1210f3..24eb7e2c 100644
 +    const u8* clr = (const u8*)data->clr0VtxBuffer + 4 * shape->vtxClr0.first;
 +    const u8* uv = tex >= 0 ? (const u8*)(data->texVtxBuffer + 2 * shape->vtxTex[tex].first) : NULL;
 +    u16(*v)[4] = NULL; /* position, normal, colour, texture coordinates */
++    static s16 head[1024], next[8000];
 +    s32 corners = 0, i, k, nv = 0, ni = 0;
 +    int uvLe = 1;
 +    unsigned size;
@@ -3102,7 +3226,7 @@ index 9b1210f3..24eb7e2c 100644
 +        m->nv = 0xFFFE;
 +        return;
 +    }
-+    if (corners < 0 || corners > 4000 || ni > 3000) {
++    if (corners < 0 || corners > 8000 || ni > 9000) { /* (the curtain between rooms is one of 756 strips) */
 +        return;
 +    }
 +    if (uv != NULL) {
@@ -3110,6 +3234,7 @@ index 9b1210f3..24eb7e2c 100644
 +    }
 +    v = malloc((size_t)corners * sizeof *v);
 +    m->idx = malloc((size_t)(ni + corners * 2) * sizeof(u16));
++    memset(head, 0xFF, sizeof head);
 +    if (v == NULL || m->idx == NULL) {
 +        free(v);
 +        free(m->idx);
@@ -3130,10 +3255,16 @@ index 9b1210f3..24eb7e2c 100644
 +            c[1] = ANIM_IDX16((u16*)(data->nrmIndex + (f + draw->firstIdNrm + k)) + 1);
 +            c[2] = ANIM_IDX16((u16*)(data->clr0Index + (f + draw->firstIdClr0 + k)) + 1);
 +            c[3] = tex >= 0 ? ANIM_IDX16((u16*)(data->texIndex[tex] + (f + draw->firstIdTex[tex] + k)) + 1) : 0;
-+            for (at = 0; at < nv && memcmp(v[at], c, sizeof c) != 0; at++) {
-+            }
-+            if (at == nv) {
-+                memcpy(v[nv++], c, sizeof c);
++            {
++                const u32 h = ((u32)c[0] * 40503u ^ (u32)c[3] * 30011u ^ (u32)c[1] * 13u ^ c[2]) & 1023;
++                for (at = head[h]; at >= 0 && memcmp(v[at], c, sizeof c) != 0; at = next[at]) {
++                }
++                if (at < 0) {
++                    at = nv++;
++                    memcpy(v[at], c, sizeof c);
++                    next[at] = head[h];
++                    head[h] = (s16)at;
++                }
 +            }
 +            if (k == 0) {
 +                first = (u16)at;
@@ -3145,7 +3276,7 @@ index 9b1210f3..24eb7e2c 100644
 +            last = (u16)at;
 +        }
 +    }
-+    m->uvc = nv <= 1000 ? malloc((size_t)nv * 12) : NULL;
++    m->uvc = nv <= 4000 ? malloc((size_t)nv * 12) : NULL;
 +    if (m->uvc == NULL) {
 +        free(v);
 +        free(m->idx);
@@ -3354,7 +3485,10 @@ index 9b1210f3..24eb7e2c 100644
 +    }
 +    p = NULL;
 +    old = &sPlans[0];
-+    for (i = 0; i < PLAN_SLOTS; i++) {
++    if (poseId >= 0 && poseId < (s32)(sizeof sPlanAt) && sPlans[sPlanAt[poseId]].poseId == poseId) { /* (the plans are large: not one by one) */
++        p = &sPlans[sPlanAt[poseId]];
++    }
++    for (i = 0; p == NULL && i < PLAN_SLOTS; i++) {
 +        if (sPlans[i].poseId == poseId) {
 +            p = &sPlans[i];
 +            break;
@@ -3370,6 +3504,9 @@ index 9b1210f3..24eb7e2c 100644
 +            p = old;
 +        }
 +        p->poseId = poseId;
++        if (poseId >= 0 && poseId < (s32)(sizeof sPlanAt)) {
++            sPlanAt[poseId] = (u8)(p - sPlans);
++        }
 +        p->data = data;
 +        p->nodeNum = (s32)data->bufferNodeNum;
 +        p->visNum = (s32)data->bufferVisibilityNum;
@@ -3430,12 +3567,15 @@ index 9b1210f3..24eb7e2c 100644
 +    g_modeling_mtx = &g_modeling_mtx_stack[0];
 +    return TRUE;
 +}
++#ifdef TTYD_GX_AURORA
++#define DCFlushRange(a, n) ((void)0) /* (no texture: os_pc.c counts those) */
++#endif
 +#endif
 +
  /**
   * Draws a pose with matrix for draw stage xluMode (skipped when the animation file has nothing for that stage,
   * or for a field pose in battle and a battle pose on the field):
-@@ -7443,6 +8166,12 @@ void _animPoseDrawMtx(AnimationPose* pose, Mtx matrix, s32 xluMode, f32 rotY, f3
+@@ -7443,6 +8189,12 @@ void _animPoseDrawMtx(AnimationPose* pose, Mtx matrix, s32 xluMode, f32 rotY, f3
      portAnimArrayRange(data->texVtxBuffer, data->texVtxNum * 2 * sizeof(f32));
  #endif
      GXInvalidateVtxCache();
@@ -3448,7 +3588,7 @@ index 9b1210f3..24eb7e2c 100644
      dispProc(-1, data->groupCount - 1, keyframeIdx, nextKeyframeIdx, keyframeBlend);
  #ifdef TARGET_PC
      /* Cool Mode: the glasses on the head dispProc kept, in the model's solid stages (1 and 2: flag 2 is
-@@ -7887,7 +8616,7 @@ static void animPaperPoseDispSub(s32 unused, AnimationPose* arg) {
+@@ -7887,7 +8639,7 @@ static void animPaperPoseDispSub(s32 unused, AnimationPose* arg) {
  #endif
      scale *= 25.74f / (d->bboxMax.y - d->bboxMin.y);
      hh = 0.75f * DEMOGetRenderModeObj()->efbHeight;
@@ -3457,7 +3597,7 @@ index 9b1210f3..24eb7e2c 100644
      GXClearBoundingBox();
      MTXTrans(m, 0.0f, 0.25f * -(f32)DEMOGetRenderModeObj()->efbHeight - d->bboxMin.y * scale, 0.0f);
      flags = pose->flags;
-@@ -7922,7 +8651,7 @@ static void animPaperPoseDispSub(s32 unused, AnimationPose* arg) {
+@@ -7922,7 +8674,7 @@ static void animPaperPoseDispSub(s32 unused, AnimationPose* arg) {
  #ifdef TARGET_PC
      pose = arg;
  #endif
@@ -3466,7 +3606,7 @@ index 9b1210f3..24eb7e2c 100644
      GXReadBoundingBox(&left, &top, &right, &bottom);
  #ifdef TARGET_PC
      {
-@@ -8022,7 +8751,7 @@ static void animPaperPoseDispSub(s32 unused, AnimationPose* arg) {
+@@ -8022,7 +8774,7 @@ static void animPaperPoseDispSub(s32 unused, AnimationPose* arg) {
      pose->paperTexScaleY = (f32)(pose->paperRectBottom - pose->paperRectTop) / (f32)h;
      GXSetTexCopySrc(left, top, w, h);
      GXSetTexCopyDst(w, h, GX_TF_RGB5A3, GX_FALSE);
@@ -3475,7 +3615,7 @@ index 9b1210f3..24eb7e2c 100644
  #ifdef TARGET_PC
      if (!pose->paperCapture0) {
          pose->paperCapture1 = 0;
-@@ -8065,13 +8794,13 @@ int portAnimCaptureDraw(int poseId, const char* anim, f32 frame, int mirror, int
+@@ -8065,13 +8817,13 @@ int portAnimCaptureDraw(int poseId, const char* anim, f32 frame, int mirror, int
      pose->materialColor = (GXColor){0xFF, 0xFF, 0xFF, 0xFF};
      pose->materialColor2 = (GXColor){0xFF, 0xFF, 0xFF, 0xFF};
      pose->materialLightFlag = 0;
@@ -3491,7 +3631,7 @@ index 9b1210f3..24eb7e2c 100644
      GXReadBoundingBox(&left, &top, &right, &bottom);
      if (portPaperBoxEnd(&l2, &t2, &r2, &b2) && left <= right) {
          left = l2, top = t2, right = r2, bottom = b2;
-@@ -8161,7 +8890,7 @@ void animPoseDisp_MakeExtTexture(const char* group, const char* anim, f32 frame,
+@@ -8161,7 +8913,7 @@ void animPoseDisp_MakeExtTexture(const char* group, const char* anim, f32 frame,
  
      hw = 0.5f * DEMOGetRenderModeObj()->fbWidth;
      hh = 0.75f * DEMOGetRenderModeObj()->efbHeight;
@@ -3500,7 +3640,7 @@ index 9b1210f3..24eb7e2c 100644
      GXClearBoundingBox();
      MTXTrans(m, 0.0f, 0.25f * -(f32)DEMOGetRenderModeObj()->efbHeight, 0.0f);
      flags = pose->flags;
-@@ -8179,7 +8908,7 @@ void animPoseDisp_MakeExtTexture(const char* group, const char* anim, f32 frame,
+@@ -8179,7 +8931,7 @@ void animPoseDisp_MakeExtTexture(const char* group, const char* anim, f32 frame,
      pose->materialColor2 = col2;
      pose->flags = flags;
      pose->materialFlag = matFlag;
@@ -3565,7 +3705,7 @@ index 4fd2bd0e..59a2d560 100644
  #endif
      currentCamNo = was;
 diff --git a/src/driver/dispdrv.c b/src/driver/dispdrv.c
-index 21b909f0..b57d47fc 100644
+index 21b909f0..a2b58231 100644
 --- a/src/driver/dispdrv.c
 +++ b/src/driver/dispdrv.c
 @@ -132,6 +132,13 @@ void dispSort(void) {
@@ -3582,7 +3722,19 @@ index 21b909f0..b57d47fc 100644
  /**
   * Calls every queued draw callback for camera camId in sorted order, first setting the GX blend,
   * alpha compare and depth state its render mode asks for.
-@@ -218,7 +225,7 @@ void dispDraw(CameraId camId) {
+@@ -147,6 +154,11 @@ void dispDraw(CameraId camId) {
+ 
+     for (i = 0; i < entry_n; i++) {
+         DispEntry* entry = pSortWork[i];
++#ifdef TTYD_GX_AURORA
++        if (i + 6 < entry_n) {
++            __builtin_prefetch(pSortWork[i + 6]);
++        }
++#endif
+ #if defined(TARGET_PC) && defined(TTYD_BACKEND_AURORA)
+         if (entry->cameraId == camId && portDispDefer(entry)) {
+             continue; /* (drawn over the 3D scene's passes: portDispDrawAfterPost) */
+@@ -218,7 +230,7 @@ void dispDraw(CameraId camId) {
              portHudDraw(camId, entry->callback, entry->param); /* PC port: HUD scale (port/hud.h) */
              portInterpEntry(camId, entry, (void*)entry->callback, entry->param); /* its identity; drawn once a frame */
  #endif
@@ -3591,7 +3743,7 @@ index 21b909f0..b57d47fc 100644
          }
      }
  #if defined(TARGET_PC) && defined(TTYD_BACKEND_AURORA)
-@@ -535,7 +542,7 @@ static void portDispDrawLate(DispEntry** list, int count) {
+@@ -535,7 +547,7 @@ static void portDispDrawLate(DispEntry** list, int count) {
          camSetCurNo(camId);
          portHudDraw(camId, entry->callback, entry->param);
          portInterpEntry(camId, entry, (void*)entry->callback, entry->param);
@@ -4480,7 +4632,7 @@ index 7937ac3c..462ebff7 100644
  					 * pixels); the kept capture samples the same texture */
  					GXAliasCopyTex(buf->address, sh->data->address);
 diff --git a/src/driver/mapdrv.c b/src/driver/mapdrv.c
-index 8171e3b4..28cb6dc1 100644
+index 8171e3b4..a3efdd08 100644
 --- a/src/driver/mapdrv.c
 +++ b/src/driver/mapdrv.c
 @@ -1,6 +1,9 @@
@@ -4512,7 +4664,23 @@ index 8171e3b4..28cb6dc1 100644
  #endif
  
  static void mapBuildTexture(MapObject* obj, TEXPalette* texture, void* table);
-@@ -586,6 +601,9 @@ static MapObject* mapEntry(MapFileJoint* joint, Mtx mtx, s32 index) {
+@@ -133,6 +148,7 @@ void mapGetBoundingBox(Vec* min, Vec* max);
+ static void mapGetJointsSub(MapFileJoint* joint, s32* numJoints);
+ static void mapObjGetPosSub(MapObject* obj, Vec* sum, s32* count, BOOL doNext);
+ static void mapReCalcMatrix(MapObject* obj, Mtx mtx, BOOL force);
++static BOOL sMtxDirty = TRUE; /* a part with MAPOBJ_FLAG_MTX_DIRTY since mapDisp last looked at them all */
+ MapFileJoint* mapSearchDmdJoint(MapFileJoint* joint, const char* name);
+ static MapFileJoint* mapSearchDmdJointSub(MapFileJoint* joint, const char* name);
+ static MapFileJoint* mapSearchDmdJointSub2(MapFileJoint* joint, const char* name, const char* prefix);
+@@ -446,6 +462,7 @@ static MapObject* _mapEnt(MapFileJoint* joint, MapObject* parent, Mtx mtx, s32 i
+     PSMTXConcat(trans, scale, obj->localMtx);
+     PSMTXConcat(mtx, obj->localMtx, obj->modelWorldMtx);
+     PSMTXIdentity(obj->transformMtx);
++    sMtxDirty = TRUE;
+     obj->flags |= MAPOBJ_FLAG_MTX_DIRTY;
+     obj->cameraId = 4;
+     obj->offscreenId = -1;
+@@ -586,6 +603,9 @@ static MapObject* mapEntry(MapFileJoint* joint, Mtx mtx, s32 index) {
      u32 size;
  
      wp->entries[index].numJoints = mapGetJoints(joint);
@@ -4522,7 +4690,7 @@ index 8171e3b4..28cb6dc1 100644
      size = (((wp->entries[index].numJoints * sizeof(MapObject)) + 32) - 1) & ~(32 - 1);
      wp->entries[index].objects = _mapAlloc(size);
      memset(wp->entries[index].objects, 0, size);
-@@ -1041,6 +1059,15 @@ found:
+@@ -1041,6 +1061,15 @@ found:
   * the joint tree as map and hit objects (scaled x10), the map's lights and fog, the camera road (field only),
   * textures, bounding box corners, animation table and display lists.
   */
@@ -4538,7 +4706,7 @@ index 8171e3b4..28cb6dc1 100644
  static void _mapLoad(MapWork* wp, BOOL group, const char* map) {
      MapFileInfo* info;
      u32 datSize, k;
-@@ -1109,6 +1136,10 @@ static void _mapLoad(MapWork* wp, BOOL group, const char* map) {
+@@ -1109,6 +1138,10 @@ static void _mapLoad(MapWork* wp, BOOL group, const char* map) {
      wp->entries[group].fogTable = portMapChunk(wp->entries[group].pcMap, "fog_table");
      wp->entries[group].materialNameTable = portMapChunk(wp->entries[group].pcMap, "material_name_table");
      wp->entries[group].vcdTable = portMapChunk(wp->entries[group].pcMap, "vcd_table");
@@ -4549,7 +4717,7 @@ index 8171e3b4..28cb6dc1 100644
      portMapRegisterVtxArrays(wp->entries[group].vcdTable, wp->entries[group].dat, wp->entries[group].datSize);
      if (info == NULL) {
          OSPanic(__FILE__, __LINE__, "map %s: bad map file (no information chunk)", map);
-@@ -1131,6 +1162,9 @@ static void _mapLoad(MapWork* wp, BOOL group, const char* map) {
+@@ -1131,6 +1164,9 @@ static void _mapLoad(MapWork* wp, BOOL group, const char* map) {
          MapWork* w;
          if (strcmp(info->version, "ver1.02") == 0) {
              wp->entries[group].flags |= MAPENT_FLAG_VER_1_02;
@@ -4559,7 +4727,7 @@ index 8171e3b4..28cb6dc1 100644
          } else {
              wp->entries[group].flags &= 0x7FFF;
          }
-@@ -1275,6 +1309,10 @@ void mapUnLoad(void) {
+@@ -1275,6 +1311,10 @@ void mapUnLoad(void) {
  
  #if VERSION >= VERSION_JP
      sysWaitDrawSync();
@@ -4570,7 +4738,7 @@ index 8171e3b4..28cb6dc1 100644
  #endif
  #ifdef TARGET_PC
      portRemakeMapUnLoad(); /* Remake maps: no room drawn until the next mapLoad (the title loads none) */
-@@ -1460,6 +1498,10 @@ void bmapUnLoad(void) {
+@@ -1460,6 +1500,10 @@ void bmapUnLoad(void) {
  
  #if VERSION >= VERSION_JP
      sysWaitDrawSync();
@@ -4581,7 +4749,15 @@ index 8171e3b4..28cb6dc1 100644
  #endif
  #ifdef TARGET_PC
      portRemakeStageEnd(); /* Remake maps: the battle's stage goes, the field's room comes back */
-@@ -2336,6 +2378,11 @@ static inline BOOL mapObjIsTranslucent(u32 flags, GXColor objColor, GXColor matC
+@@ -2169,6 +2213,7 @@ void mapMain(void) {
+                         mapCalcAnimMatrix(o->animMtx, o->localMtx, anim, (MapAnimJoint*)jl->items[k]);
+                         changed = TRUE;
+                         o->flags |= MAPOBJ_FLAG_ANIM_MTX;
++                        sMtxDirty = TRUE;
+                         o->flags |= MAPOBJ_FLAG_MTX_DIRTY;
+                     }
+                 }
+@@ -2336,6 +2381,11 @@ static inline BOOL mapObjIsTranslucent(u32 flags, GXColor objColor, GXColor matC
  /** Draws every packed display list of the mesh straight from the map file. */
  static inline void callPackedLists(MapFileMesh* mesh) {
      int j;
@@ -4593,7 +4769,7 @@ index 8171e3b4..28cb6dc1 100644
      for (j = 0; j < mesh->displayListCount; j++) {
          GXCallDisplayList((void*)mesh->displayLists.packedLists[j].offset, mesh->displayLists.packedLists[j].size);
      }
-@@ -2422,6 +2469,140 @@ u8 portRemakeMapMinAlpha(const MapFileJoint* jt) {
+@@ -2422,6 +2472,140 @@ u8 portRemakeMapMinAlpha(const MapFileJoint* jt) {
      return jt != NULL ? remakeMinAlpha(jt) : 0xFF;
  }
  #endif
@@ -4734,7 +4910,7 @@ index 8171e3b4..28cb6dc1 100644
  static void _mapDispMapObj(CameraId cam, MapObject* obj) {
      CameraEntry* camera;
      CameraEntry* cur;
-@@ -2443,6 +2624,15 @@ static void _mapDispMapObj(CameraId cam, MapObject* obj) {
+@@ -2443,6 +2627,15 @@ static void _mapDispMapObj(CameraId cam, MapObject* obj) {
      int remakeUnmark;
      int remakeGc;
  #endif
@@ -4750,7 +4926,7 @@ index 8171e3b4..28cb6dc1 100644
  #ifdef TARGET_PC
      /* tests: the draws that follow named by the part's joint (the lighting log, port/gxlog.h) */
      PORT_GXLOG_NAME(obj->joints != NULL ? obj->joints->name : NULL);
-@@ -2678,9 +2868,16 @@ static void _mapDispMapObj(CameraId cam, MapObject* obj) {
+@@ -2678,9 +2871,16 @@ static void _mapDispMapObj(CameraId cam, MapObject* obj) {
                      portRemakeDeferredGcPart();
                  }
  #endif
@@ -4767,7 +4943,7 @@ index 8171e3b4..28cb6dc1 100644
              }
  
          } else {
-@@ -2752,10 +2949,10 @@ static void mapDispMapGrp(CameraId cam, MapObject* obj) {
+@@ -2752,10 +2952,10 @@ static void mapDispMapGrp(CameraId cam, MapObject* obj) {
  static void mapDispMapObj_off(CameraId cam, MapObject* obj) {
      u16 left, top, right, bottom;
  
@@ -4780,7 +4956,7 @@ index 8171e3b4..28cb6dc1 100644
      GXReadBoundingBox(&left, &top, &right, &bottom);
      offscreenAddBoundingBox(obj->offscreenId, left, top, right, bottom);
  }
-@@ -2764,10 +2961,10 @@ static void mapDispMapObj_off(CameraId cam, MapObject* obj) {
+@@ -2764,10 +2964,10 @@ static void mapDispMapObj_off(CameraId cam, MapObject* obj) {
  static void mapDispMapGrp_off(CameraId cam, MapObject* obj) {
      u16 left, top, right, bottom;
  
@@ -4793,7 +4969,7 @@ index 8171e3b4..28cb6dc1 100644
      GXReadBoundingBox(&left, &top, &right, &bottom);
      offscreenAddBoundingBox(obj->offscreenId, left, top, right, bottom);
  }
-@@ -2860,19 +3057,19 @@ static void _mapDispMapGrp_NoMaterial(CameraId cam, MapObject* obj) {
+@@ -2860,19 +3060,19 @@ static void _mapDispMapGrp_NoMaterial(CameraId cam, MapObject* obj) {
   * draws the object untextured and stores the screen rectangle the GPU reports in obj->screenRect.
   */
  static void mapDispMapObj_bbox(CameraId cam, MapObject* obj) {
@@ -4817,7 +4993,7 @@ index 8171e3b4..28cb6dc1 100644
      GXReadBoundingBox(&obj->screenRect[0], &obj->screenRect[1], &obj->screenRect[2], &obj->screenRect[3]);
  }
  
-@@ -2897,6 +3094,673 @@ static inline BOOL mapClipTest(Vec* v) {
+@@ -2897,6 +3097,678 @@ static inline BOOL mapClipTest(Vec* v) {
  /* PC widescreen: WIDE_X widens the horizontal limit to the 16:9 view's edge */
  #define MAP_CLIP_IN(v) ((v).z > -1.0f && (v).z < 0.0f && (v).x >= -WIDE_X(1.0f) && (v).x <= WIDE_X(1.0f) && (v).y >= -1.0f && (v).y <= 1.0f)
  
@@ -5435,6 +5611,11 @@ index 8171e3b4..28cb6dc1 100644
 +    }
 +    for (i = 0; i < sBatchObjectCount; i++) {
 +        BatchObject* o = &sBatchObjects[i];
++        if (i + 6 < sBatchObjectCount) {
++            __builtin_prefetch(&o[6]);
++            __builtin_prefetch(&o[3].obj->flags);
++            __builtin_prefetch(o[3].obj->modelWorldMtx);
++        }
 +        const BOOL same = memcmp(o->at, o->obj->modelWorldMtx, sizeof(Mtx)) == 0 && o->flags == o->obj->flags;
 +        if (!same) {
 +            memcpy(o->at, o->obj->modelWorldMtx, sizeof(Mtx));
@@ -5491,20 +5672,40 @@ index 8171e3b4..28cb6dc1 100644
  /**
   * Per-frame map draw from mariost: recalculates the object matrices, skips hidden, empty,
   * group-member and fully transparent objects and those whose bounding box is out of view,
-@@ -2929,6 +3793,12 @@ void mapDisp(void) {
+@@ -2924,13 +3796,32 @@ void mapDisp(void) {
+     }
+ #endif
+     entry = wp->entries;
++#ifdef TTYD_GX_AURORA
++    {
++        static const MapWork* last;
++        sMtxDirty |= wp != last; /* (the room's or the battle's) */
++        last = wp;
++    }
++    for (i = 0; sMtxDirty && i < wp->entries[0].count; entry++, i++) { /* (none moved: nothing to do in the whole tree) */
++#else
+     for (i = 0; i < wp->entries[0].count; entry++, i++) {
++#endif
+         if (entry->rootMapObj != NULL) {
              PSMTXScale(scale, 10.0f, 10.0f, 10.0f);
              mapReCalcMatrix(entry->rootMapObj, scale, 0);
          }
 +#ifdef TTYD_GX_AURORA
 +    }
++    sMtxDirty = FALSE;
 +    batchesFrame();
 +    entry = wp->entries;
 +    for (i = 0; i < wp->entries[0].count; entry++, i++) {
 +#endif
          obj = entry->objects;
          for (j = 0; j < entry->numJoints; j++, obj++) {
++#ifdef TTYD_GX_AURORA
++            __builtin_prefetch(&obj[4].flags);
++#endif
              if (obj->flags & MAPOBJ_FLAG_DISABLE)
-@@ -2951,10 +3821,20 @@ void mapDisp(void) {
+                 continue;
+             if ((obj->flags & MAPOBJ_FLAG_HIDE) && !(obj->flags & MAPOBJ_FLAG_OFFSCREEN))
+@@ -2951,10 +3842,20 @@ void mapDisp(void) {
                  continue;
              if (!(obj->flags & MAPOBJ_FLAG_NO_BLEND2) && (entry->flags & MAPENT_FLAG_BLEND2) && entry->blend2.a == 0)
                  continue;
@@ -5525,7 +5726,7 @@ index 8171e3b4..28cb6dc1 100644
                  // the eight bounding-box corners, unrolled: the first one inside the view skips to `vis`
                  v.x = joint->bboxMax.x;
                  v.y = joint->bboxMax.y;
-@@ -3014,6 +3894,7 @@ void mapDisp(void) {
+@@ -3014,6 +3915,7 @@ void mapDisp(void) {
                  PSMTX44MultVec(camera->projection, &v, &v);
                  if (MAP_CLIP_IN(v))
                      goto vis;
@@ -5533,7 +5734,7 @@ index 8171e3b4..28cb6dc1 100644
  #ifdef TARGET_PC
                  /* split screen: what the other players' view sees is drawn too (port/split_screen.h) */
                  if (portSplitScreenSeesBox(mtx, &joint->bboxMin, &joint->bboxMax))
-@@ -3063,7 +3944,7 @@ void mapDisp(void) {
+@@ -3063,7 +3965,7 @@ void mapDisp(void) {
  #ifdef TARGET_PC
      portRemakeMapDisp(); /* Remake maps: the remake room, when it stands in for this one */
  #endif
@@ -5542,7 +5743,7 @@ index 8171e3b4..28cb6dc1 100644
      portWideMapDrawn(); /* widescreen: the bars per camera angle (port/src/aurora/widescreen_aurora.c) */
  #endif
  }
-@@ -4148,7 +5029,11 @@ static void mapSetMaterial(MapObject* obj, void* material) {
+@@ -4148,7 +5050,11 @@ static void mapSetMaterial(MapObject* obj, void* material) {
      for (i = mat->samplerCount - 1; i >= 0; i--) {
          sampler = mat->samplers[i];
          wp = mapGetWork();
@@ -5554,7 +5755,7 @@ index 8171e3b4..28cb6dc1 100644
          desc = TEXGet(wp->entries[obj->groupIndex].tpl, k);
          if (desc->textureHeader->minLOD == desc->textureHeader->maxLOD) {
              mip = GX_FALSE;
-@@ -4159,6 +5044,9 @@ static void mapSetMaterial(MapObject* obj, void* material) {
+@@ -4159,6 +5065,9 @@ static void mapSetMaterial(MapObject* obj, void* material) {
                       (GXTexWrapMode)texwrap_tbl[sampler->wrapS], (GXTexWrapMode)texwrap_tbl[sampler->wrapT],
                       mip);
          GXInitTexObjLOD(&texObj, GX_LINEAR, GX_LINEAR, desc->textureHeader->minLOD, desc->textureHeader->maxLOD, desc->textureHeader->LODBias, GX_FALSE, desc->textureHeader->edgeLODEnable, GX_ANISO_1);
@@ -5564,7 +5765,7 @@ index 8171e3b4..28cb6dc1 100644
          GXLoadTexObj(&texObj, (GXTexMapID)texIdx);
          texIdx++;
      }
-@@ -4412,6 +5300,10 @@ static void mapSetPolygon(MapObject* obj, MapFileMesh* mesh) {
+@@ -4412,6 +5321,10 @@ static void mapSetPolygon(MapObject* obj, MapFileMesh* mesh) {
              GXSetVtxAttrFmt(GX_VTXFMT0, GX_VA_TEX0 + i, GX_TEX_ST, GX_S16, (u8)wp->entries[obj->groupIndex].vcdTable->texFrac[i]);
              GXSetArray(GX_VA_TEX0 + i, mesh->vcdTable->texCoords[i]->data, 4);
          }
@@ -5575,7 +5776,7 @@ index 8171e3b4..28cb6dc1 100644
          for (i = 0; i < mesh->displayListCount; i++) {
              GXCallDisplayList((void*)mesh->displayLists.packedLists[i].offset, mesh->displayLists.packedLists[i].size);
          }
-@@ -4524,6 +5416,21 @@ MapFileJoint* mapSearchDmdJoint(MapFileJoint* joint, const char* name) {
+@@ -4524,6 +5437,21 @@ MapFileJoint* mapSearchDmdJoint(MapFileJoint* joint, const char* name) {
      return mapSearchDmdJointSub2(joint, name, "|");
  }
  
@@ -5597,7 +5798,7 @@ index 8171e3b4..28cb6dc1 100644
  /**
   * The map object of the active group whose joint is called name, or NULL;
   * the lookup behind the map object script helpers.
-@@ -4534,20 +5441,58 @@ MapObject* mapGetMapObj(const char* name) { // 1:1
+@@ -4534,20 +5462,58 @@ MapObject* mapGetMapObj(const char* name) { // 1:1
      int j;
      int i;
      MapObject* object;
@@ -5656,6 +5857,54 @@ index 8171e3b4..28cb6dc1 100644
      return 0;
  }
  
+@@ -4568,9 +5534,11 @@ void mapObjFlagOn(const char* name, u32 flags) {
+     }
+ #if VERSION <= VERSION_DEMO_JP
+     obj->flags |= flags;
++    sMtxDirty |= (flags & MAPOBJ_FLAG_MTX_DIRTY) != 0;
+ #else
+     if (!(flags & MAPOBJ_FLAG_DISPLAY_LIST) || obj->displayListSize[0]) {
+         obj->flags |= flags;
++        sMtxDirty |= (flags & MAPOBJ_FLAG_MTX_DIRTY) != 0;
+     }
+ #endif
+ }
+@@ -4597,9 +5565,11 @@ void mapObjFlagOff(const char* name, u32 flags) {
+ static void mapFlgOn(MapObject* obj, u32 flags, BOOL doNext) {
+ #if VERSION <= VERSION_DEMO_JP
+     obj->flags |= flags;
++    sMtxDirty |= (flags & MAPOBJ_FLAG_MTX_DIRTY) != 0;
+ #else
+     if (!(flags & MAPOBJ_FLAG_DISPLAY_LIST) || obj->displayListSize[0]) {
+         obj->flags |= flags;
++        sMtxDirty |= (flags & MAPOBJ_FLAG_MTX_DIRTY) != 0;
+     }
+ #endif
+     if (obj->child) {
+@@ -4750,6 +5720,7 @@ void mapObjRotate(const char* name, f32 x, f32 y, f32 z) {
+             MTXConcat(obj->transformMtx, rotX, obj->transformMtx);
+         }
+         obj->flags |= MAPOBJ_FLAG_TRANSFORM_MTX;
++        sMtxDirty = TRUE;
+         obj->flags |= MAPOBJ_FLAG_MTX_DIRTY;
+     }
+ }
+@@ -4769,6 +5740,7 @@ void mapObjTranslate(const char* name, f32 x, f32 y, f32 z) {
+         MTXTrans(trans, x / 10.0f, y / 10.0f, z / 10.0f);
+         MTXConcat(obj->transformMtx, trans, obj->transformMtx);
+         obj->flags |= MAPOBJ_FLAG_TRANSFORM_MTX;
++        sMtxDirty = TRUE;
+         obj->flags |= MAPOBJ_FLAG_MTX_DIRTY;
+     }
+ }
+@@ -4788,6 +5760,7 @@ void mapObjScale(const char* name, f32 x, f32 y, f32 z) {
+         MTXScale(scale, x, y, z);
+         MTXConcat(obj->transformMtx, scale, obj->transformMtx);
+         obj->flags |= MAPOBJ_FLAG_TRANSFORM_MTX;
++        sMtxDirty = TRUE;
+         obj->flags |= MAPOBJ_FLAG_MTX_DIRTY;
+     }
+ }
 diff --git a/src/driver/mobjdrv.c b/src/driver/mobjdrv.c
 index 4b121a9f..5244c675 100644
 --- a/src/driver/mobjdrv.c
@@ -5732,7 +5981,7 @@ index 9a2b2b37..81c683c2 100644
              if (!entry->texBuf) {
                  continue;
 diff --git a/src/driver/shadowdrv.c b/src/driver/shadowdrv.c
-index 311b5583..437c6530 100644
+index 311b5583..a384b926 100644
 --- a/src/driver/shadowdrv.c
 +++ b/src/driver/shadowdrv.c
 @@ -25,6 +25,10 @@
@@ -5746,7 +5995,21 @@ index 311b5583..437c6530 100644
  #include "driver/mobjdrv.h"
  #include "eff/eff_n64.h"
  
-@@ -1210,7 +1214,7 @@ static void shadowCharShadowDisp_Polygon(CameraId cameraId, void* param) {
+@@ -819,7 +823,12 @@ void shadowInit(void) {
+         i = GXGetTexBufferSize(0x100, 0x100, GX_TF_IA8, GX_FALSE, 0);
+         ramp = __memAlloc(HEAP_DEFAULT, GXGetTexBufferSize(0x100, 0x100, GX_TF_IA8, GX_FALSE, 0));
+         for (j = 0; j < 0x10000; j++) {
+-            ((u16*)ramp)[(((j & 0x3) * 4) + (((j & 0xFC) * 256) + (((j & 0xFC00) / 64) + ((j & 0x300) / 256))))] = j;
++            ((u16*)ramp)[(((j & 0x3) * 4) + (((j & 0xFC) * 256) + (((j & 0xFC00) / 64) + ((j & 0x300) / 256))))] =
++#ifdef TTYD_GX_AURORA
++                (u16)(j >> 8 | j << 8); /* (a texture's bytes, high one first) */
++#else
++                j;
++#endif
+         }
+         GXInitTexObj(&rampTex16, ramp, 0x100, 0x100, GX_TF_IA8, GX_CLAMP, GX_REPEAT, GX_FALSE);
+         GXInitTexObjLOD(&rampTex16, GX_NEAR, GX_NEAR, 0.0f, 0.0f, 0.0f, GX_FALSE, GX_FALSE, GX_ANISO_1);
+@@ -1210,7 +1219,7 @@ static void shadowCharShadowDisp_Polygon(CameraId cameraId, void* param) {
              continue;
  #endif
          if (cameraId == CAMERA_OFFSCREEN2) {
@@ -5755,7 +6018,7 @@ index 311b5583..437c6530 100644
              GXClearBoundingBox();
          }
          PSMTXConcat(view, entry->mtx, m);
-@@ -1223,7 +1227,7 @@ static void shadowCharShadowDisp_Polygon(CameraId cameraId, void* param) {
+@@ -1223,7 +1232,7 @@ static void shadowCharShadowDisp_Polygon(CameraId cameraId, void* param) {
          GXPosition1x8(4);
          GXPosition1x8(5);
          if (cameraId == CAMERA_OFFSCREEN2) {
@@ -5764,7 +6027,7 @@ index 311b5583..437c6530 100644
              GXReadBoundingBox(&left, &top, &right, &bottom);
              offscreenAddBoundingBox(entry->offscreenId, left, top, right, bottom);
          }
-@@ -1289,7 +1293,7 @@ static void shadowCharShadowDisp_Texture(CameraId cameraId, void* param) {
+@@ -1289,7 +1298,7 @@ static void shadowCharShadowDisp_Texture(CameraId cameraId, void* param) {
              continue;
  #endif
          if (cameraId == CAMERA_OFFSCREEN2) {
@@ -5773,7 +6036,7 @@ index 311b5583..437c6530 100644
              GXClearBoundingBox();
          }
          PSMTXConcat(view, entry->mtx, m);
-@@ -1304,7 +1308,7 @@ static void shadowCharShadowDisp_Texture(CameraId cameraId, void* param) {
+@@ -1304,7 +1313,7 @@ static void shadowCharShadowDisp_Texture(CameraId cameraId, void* param) {
          GXPosition3f32(-size / 2.0f, 0.0f, -size / 2.0f);
          GXTexCoord2f32(0.0f, 1.0f);
          if (cameraId == CAMERA_OFFSCREEN2) {
@@ -5782,7 +6045,7 @@ index 311b5583..437c6530 100644
              GXReadBoundingBox(&left, &top, &right, &bottom);
              offscreenAddBoundingBox(entry->offscreenId, left, top, right, bottom);
          }
-@@ -1388,6 +1392,288 @@ static inline void shadowSetMatZero(void) {
+@@ -1388,6 +1397,288 @@ static inline void shadowSetMatZero(void) {
      GXSetChanMatColor(GX_COLOR0A0, (GXColor){0, 0, 0, 0});
  }
  
@@ -6071,7 +6334,7 @@ index 311b5583..437c6530 100644
  /**
   * Draws the cylinder (mode 2, the default) character shadows:
   * each volume darkens the ground it passes through, and its screen area goes to the shadow's offscreen region.
-@@ -1399,6 +1685,11 @@ static void cylinderShadowDraw(CameraId cameraId, void* param) {
+@@ -1399,6 +1690,11 @@ static void cylinderShadowDraw(CameraId cameraId, void* param) {
      Mtx m;
      u16 left, top, right, bottom;
  
@@ -6083,7 +6346,7 @@ index 311b5583..437c6530 100644
      view = camGetCurPtr()->view;
      for (i = 0; i < cswp->numEntries; i++, entry++) {
          if (!entry->size)
-@@ -1414,7 +1705,7 @@ static void cylinderShadowDraw(CameraId cameraId, void* param) {
+@@ -1414,7 +1710,7 @@ static void cylinderShadowDraw(CameraId cameraId, void* param) {
              continue;
  #endif
          if (cameraId == CAMERA_OFFSCREEN2) {
@@ -6092,7 +6355,7 @@ index 311b5583..437c6530 100644
              GXClearBoundingBox();
          }
          PSMTXConcat(view, entry->mtx, m);
-@@ -1445,7 +1736,7 @@ static void cylinderShadowDraw(CameraId cameraId, void* param) {
+@@ -1445,7 +1741,7 @@ static void cylinderShadowDraw(CameraId cameraId, void* param) {
          shadowSetMat();
          shadowDrawVolume(entry);
          if (cameraId == CAMERA_OFFSCREEN2) {
@@ -6101,7 +6364,7 @@ index 311b5583..437c6530 100644
              GXReadBoundingBox(&left, &top, &right, &bottom);
              offscreenAddBoundingBox(entry->offscreenId, left, top, right, bottom);
          }
-@@ -1822,7 +2113,7 @@ static void depthShadowEnd(CameraId cameraId, void* param) {
+@@ -1822,7 +2118,7 @@ static void depthShadowEnd(CameraId cameraId, void* param) {
      // the copy below never reads it unset; setting size before the test (as projShadowEnd does) changes the code
      if (wp->flags & SHADOW_WORK_ALLOC_TEX) {
          size = ShadowSizeTbl[cfg->sizeIdx];
@@ -6725,54 +6988,31 @@ index d511654a..fbc3d54c 100644
  #ifdef TTYD_BACKEND_AURORA
      portPartyPad(Pad); /* a party game up (the quiz, a card duel): its players' input, nothing for the game */
 diff --git a/src/sequence/seq_title.c b/src/sequence/seq_title.c
-index aa5093c9..664d3e92 100644
+index aa5093c9..65e75250 100644
 --- a/src/sequence/seq_title.c
 +++ b/src/sequence/seq_title.c
-@@ -504,6 +504,43 @@ static void titleWideSides(u32 id) {
+@@ -504,6 +504,20 @@ static void titleWideSides(u32 id) {
      GXSetVtxAttrFmt(GX_VTXFMT0, GX_VA_TEX0, GX_TEX_ST, GX_F32, 0);
      GXLoadPosMtxImm(camGetPtr(CAMERA_2D)->view, 0);
      GXSetCurrentMtx(0);
 +#ifdef TTYD_GX_AURORA
-+    /* ttyd-vita: no smear. The sky and the grass go on as in a mirror; between them, where the characters stand, the mirror
-+     * would show them twice, so the free strip next to the edge goes out and back, wider, and fades into the other two. */
-+    {
-+        static const f32 strip[2] = {0.028f, 0.030f};
-+        static const f32 rows[2][8] = { /* down the picture: opaque from-to, gone by; and the grass the other way */
-+            {0.0f, 0.34f, 0.44f, 0.0f, 0.83f, 0.88f, 1.0f, 0.0f}, {0.0f, 0.32f, 0.42f, 0.0f, 0.83f, 0.88f, 1.0f, 0.0f}};
-+        const GXColor sky = TITLE_SKY();
++    /* ttyd-vita: the picture as it is, 4:3, and black at its sides */
++    for (side = -1; side <= 1; side += 2) {
 +        s32 k;
-+#define SIDE_AT(x, u, v, a) \
-+    GXPosition3f32(side * (x), hh - 2.0f * hh * (v), 0.0f); \
-+    GXColor4u8(sky.r, sky.g, sky.b, (a)); \
-+    GXTexCoord2f32(side < 0 ? (u) : 1.0f - (u), (v))
-+#define SIDE_QUAD(x0, x1, u0, u1, v0, v1, a0, a1) \
-+    GXBegin(GX_QUADS, GX_VTXFMT0, 4); \
-+    SIDE_AT(x0, u0, v0, a0); \
-+    SIDE_AT(x1, u1, v0, a0); \
-+    SIDE_AT(x1, u1, v1, a1); \
-+    SIDE_AT(x0, u0, v1, a1); \
-+    GXEnd()
-+        for (side = -1; side <= 1; side += 2) {
-+            const s32 n = side < 0 ? 0 : 1;
-+            const f32 half = (hw + e) / 2.0f, s = strip[n], far = (e - hw) / (2.0f * hw);
-+            const f32* r = rows[n];
-+            GXSetBlendMode(GX_BM_NONE, GX_BL_ONE, GX_BL_ZERO, GX_LO_CLEAR);
-+            SIDE_QUAD(hw, half, 0.0f, s, 0.0f, 1.0f, 0xFF, 0xFF);
-+            SIDE_QUAD(half, e, s, 0.0f, 0.0f, 1.0f, 0xFF, 0xFF);
-+            GXSetBlendMode(GX_BM_BLEND, GX_BL_SRCALPHA, GX_BL_INVSRCALPHA, GX_LO_CLEAR);
-+            for (k = 0; k < 2; k++) {
-+                SIDE_QUAD(hw, e, 0.0f, far, r[k * 4], r[k * 4 + 1], k ? 0 : 0xFF, 0xFF);
-+                SIDE_QUAD(hw, e, 0.0f, far, r[k * 4 + 1], r[k * 4 + 2], 0xFF, k ? 0xFF : 0);
-+            }
++        static const s8 corner[4][2] = {{0, 1}, {1, 1}, {1, -1}, {0, -1}};
++        GXBegin(GX_QUADS, GX_VTXFMT0, 4);
++        for (k = 0; k < 4; k++) {
++            GXPosition3f32(side * (corner[k][0] ? e : hw), corner[k][1] * hh, 0.0f);
++            GXColor4u8(0, 0, 0, 0xFF);
++            GXTexCoord2f32(0.5f, 0.5f);
 +        }
-+#undef SIDE_AT
-+#undef SIDE_QUAD
++        GXEnd();
 +    }
 +#else
      for (side = -1; side <= 1; side += 2) {
          /* u at the picture's edge column, clamped past it; in the picture's colour (the chapter's sky) */
          const f32 u = side < 0 ? 0.0f : 1.0f;
-@@ -523,6 +560,7 @@ static void titleWideSides(u32 id) {
+@@ -523,6 +537,7 @@ static void titleWideSides(u32 id) {
          GXColor4u8(sky.r, sky.g, sky.b, 0xFF);
          GXTexCoord2f32(u, 1.0f);
      }
@@ -6780,6 +7020,20 @@ index aa5093c9..664d3e92 100644
  }
  #endif
  
+diff --git a/src/sound.c b/src/sound.c
+index ea795acc..64f865fb 100644
+--- a/src/sound.c
++++ b/src/sound.c
+@@ -1757,6 +1757,9 @@ static void _ssDVDReadAsync_cache_aram(SoundARQArg pointerToARQRequest) {
+     SoundIntOn();
+ #endif
+ }
++#ifdef TTYD_GX_AURORA
++#define DCFlushRange(a, n) ((void)0) /* (no texture: os_pc.c counts those) */
++#endif
+ 
+ /**
+  * Disc read callback while caching a stream into ARAM:
 diff --git a/src/system.c b/src/system.c
 index 3f4cc9f7..91d2c6c9 100644
 --- a/src/system.c
