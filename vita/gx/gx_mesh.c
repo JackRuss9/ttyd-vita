@@ -215,8 +215,7 @@ void portGxMerged(const void* key) {
     (void)key;
 #endif
 }
-void portGxUnmerge(void) { /* (they are made anew) */
-    mapRememberForget();
+void portGxUnmerge(void) { /* (they are made anew: their draws are known by the making too, mapDispBatch) */
 #ifdef __vita__
     aurora_ttyd_unmerge_shapes();
 #endif

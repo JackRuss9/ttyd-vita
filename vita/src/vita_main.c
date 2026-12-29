@@ -111,6 +111,58 @@ static void line(int row, unsigned color, const char* format, ...) {
 }
 
 /* ------------------------------------------------------------- the log: stdout and stderr, and its last lines on the screen */
+/* Each line was a write to the memory card on the thread that said it, some 6 ms: the 180 lines of a list stopped the game for a
+ * second. The lines are kept here and a thread of its own writes them, ten times a second. */
+#define LOG_ROOM 0x8000
+static struct {
+    int fd;
+    unsigned in, out; /* (they only grow) */
+    char text[LOG_ROOM];
+} sLog[2];
+static SceUID sLogLock = -1;
+
+static _ssize_t logKeep(struct _reent* r, void* cookie, const char* text, size_t n) {
+    const unsigned at = cookie == (void*)&sLog[1];
+    size_t i;
+    (void)r;
+    sceKernelLockMutex(sLogLock, 1, NULL);
+    for (i = 0; i < n && sLog[at].in - sLog[at].out < LOG_ROOM; i++) { /* (no room: lost, the game does not wait) */
+        sLog[at].text[sLog[at].in++ % LOG_ROOM] = text[i];
+    }
+    sceKernelUnlockMutex(sLogLock, 1);
+    return (_ssize_t)n;
+}
+
+static void logWrite(void) {
+    unsigned i;
+    for (i = 0; i < 2; i++) {
+        for (;;) {
+            unsigned in, from, n;
+            sceKernelLockMutex(sLogLock, 1, NULL);
+            in = sLog[i].in;
+            sceKernelUnlockMutex(sLogLock, 1);
+            from = sLog[i].out % LOG_ROOM;
+            n = in - sLog[i].out;
+            n = n < LOG_ROOM - from ? n : LOG_ROOM - from;
+            if (n == 0) {
+                break;
+            }
+            write(sLog[i].fd, sLog[i].text + from, n);
+            sLog[i].out += n;
+        }
+    }
+}
+
+static int logThread(SceSize size, void* arg) {
+    (void)size;
+    (void)arg;
+    for (;;) {
+        logWrite();
+        sceKernelDelayThread(100 * 1000);
+    }
+    return 0;
+}
+
 static void logStart(void) {
     /* each start begins clean: nothing of an earlier run is left to be mistaken for this one */
     static const char* const old[] = {"ttyd.log", "ttyd-errors.log", "ttyd-previous.log", "discover.txt"};
@@ -121,9 +173,24 @@ static void logStart(void) {
         remove(path);
     }
     freopen(DATA "/ttyd.log", "w", stdout);
-    setvbuf(stdout, NULL, _IOLBF, 4096);
     freopen(DATA "/ttyd-errors.log", "w", stderr);
-    setvbuf(stderr, NULL, _IONBF, 0);
+    setvbuf(stdout, NULL, _IOLBF, 4096);
+    setvbuf(stderr, NULL, _IOLBF, 1024);
+    sLogLock = sceKernelCreateMutex("ttyd_log", 0, 0, NULL);
+    for (i = 0; i < 2; i++) {
+        FILE* f = i == 0 ? stdout : stderr;
+        sLog[i].fd = fileno(f);
+        if (sLogLock >= 0) {
+            f->_cookie = &sLog[i];
+            f->_write = logKeep;
+        }
+    }
+    {
+        const SceUID t = sceKernelCreateThread("ttyd_log", logThread, 0x10000100 + 20, 0x4000, 0, SCE_KERNEL_CPU_MASK_USER_2, NULL);
+        if (t >= 0) {
+            sceKernelStartThread(t, 0, NULL);
+        }
+    }
 }
 
 /* ------------------------------------------------------------- the game's frames (vi_pc.c) */
@@ -266,6 +333,7 @@ void portVitaReadPad(PADStatus* s) {
     if ((c.buttons & quit) == quit) {
         printf("[vita] closed with the buttons\n");
         fflush(stdout);
+        sceKernelDelayThread(300 * 1000); /* (the log's thread) */
         sceKernelExitProcess(0);
     }
     if (portVitaMenuPad(c.buttons)) {
@@ -419,7 +487,7 @@ int main(void) {
     scePowerSetGpuXbarClockFrequency(166);
     sceCtrlSetSamplingMode(SCE_CTRL_MODE_ANALOG_WIDE);
     screenInit();
-    printf("[vita] Paper Mario TTYD for the PS Vita, test 20 (%s), main at %p\n", PORT_GAME_ID, (void*)main);
+    printf("[vita] Paper Mario TTYD for the PS Vita, test 21 (%s), main at %p\n", PORT_GAME_ID, (void*)main);
     t = sceKernelCreateThread("ttyd_status", statusThread, 0x10000100 + 10, 0x10000, 0, SCE_KERNEL_CPU_MASK_USER_2, NULL);
     if (t >= 0) {
         sceKernelStartThread(t, 0, NULL);

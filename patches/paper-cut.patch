@@ -593,6 +593,20 @@ index 629288bb..fe00b38d 100644
          if (show != NULL) {
              gPortAcCueState = 1;
              gPortAcCueLead = atoi(show);
+diff --git a/port/src/common/achievements_pc.c b/port/src/common/achievements_pc.c
+index da7169ff..95b252be 100644
+--- a/port/src/common/achievements_pc.c
++++ b/port/src/common/achievements_pc.c
+@@ -1721,6 +1721,9 @@ void portAchievementsFrame(void) {
+     static unsigned int sTick;
+     static int sLentSaid;
+     int i, changed = 0, lend;
++#ifdef __vita__
++    return; /* (no page shows them, nor are they written: only their cost was left) */
++#endif
+     if (sOn == NULL) {
+         sOn = portSettingsDeclare("achievements", 1, 0, 1);
+     }
 diff --git a/port/src/common/char_pack_pc.c b/port/src/common/char_pack_pc.c
 index c49332fd..a1604aed 100644
 --- a/port/src/common/char_pack_pc.c
@@ -3327,7 +3341,7 @@ index 0ac30841..8468b6d2 100644
  static USER_FUNC(_get_escape_rate) {
      BattleWork* wp = _battleWorkPointer;
 diff --git a/src/driver/animdrv.c b/src/driver/animdrv.c
-index 9b1210f3..b8999e36 100644
+index 9b1210f3..148fc45b 100644
 --- a/src/driver/animdrv.c
 +++ b/src/driver/animdrv.c
 @@ -54,6 +54,7 @@ static int portWalkTraceOn(void) {
@@ -3872,7 +3886,7 @@ index 9b1210f3..b8999e36 100644
 +void GXTtydPartForget(void);
 +void GXTtydPartKeep(u32 keep);
 +u32 GXTtydPartKept(u32 id);
-+#define PART_FILES 62 /* (of the 64 places for them; extdrv.c and shadowdrv.c have the last) */
++#define PART_FILES 61 /* (of the 64 places for them; the confetti, extdrv.c and shadowdrv.c have the last) */
 +typedef struct {
 +    u16 nv, ni;
 +    u16* idx;  /* the triangles; after them each corner's position and normal in their arrays */
@@ -5963,7 +5977,7 @@ index 7937ac3c..462ebff7 100644
  					 * pixels); the kept capture samples the same texture */
  					GXAliasCopyTex(buf->address, sh->data->address);
 diff --git a/src/driver/mapdrv.c b/src/driver/mapdrv.c
-index 8171e3b4..6c2c8106 100644
+index 8171e3b4..ca712d39 100644
 --- a/src/driver/mapdrv.c
 +++ b/src/driver/mapdrv.c
 @@ -1,6 +1,9 @@
@@ -6793,7 +6807,7 @@ index 8171e3b4..6c2c8106 100644
      GXReadBoundingBox(&obj->screenRect[0], &obj->screenRect[1], &obj->screenRect[2], &obj->screenRect[3]);
  }
  
-@@ -2897,6 +3514,897 @@ static inline BOOL mapClipTest(Vec* v) {
+@@ -2897,6 +3514,915 @@ static inline BOOL mapClipTest(Vec* v) {
  /* PC widescreen: WIDE_X widens the horizontal limit to the 16:9 view's edge */
  #define MAP_CLIP_IN(v) ((v).z > -1.0f && (v).z < 0.0f && (v).x >= -WIDE_X(1.0f) && (v).x <= WIDE_X(1.0f) && (v).y >= -1.0f && (v).y <= 1.0f)
  
@@ -6866,6 +6880,7 @@ index 8171e3b4..6c2c8106 100644
 +typedef struct {
 +    BatchObject* o;
 +    s32 part, batch;
++    u32 mark; /* the same for two that are alike (batchMark) */
 +} BatchPart;
 +static BatchObject* sBatchObjects;
 +static s32 sBatchObjectCount;
@@ -6903,6 +6918,17 @@ index 8171e3b4..6c2c8106 100644
 +    return TRUE;
 +}
 +
++static u32 batchMark(const BatchPart* a) {
++    const MapObject* x = a->o->obj;
++    const u32 size = x->displayListSize[a->part];
++    const u8* list = x->displayList[a->part];
++    u32 h = size * 2654435761u ^ x->flags & BATCH_ALIKE ^ (u32)(uintptr_t)x->joints->parts[a->part].material * 40503u ^ (u32)a->o->level << 24, i, w;
++    for (i = 0; i + 4 <= size; i += 4) {
++        memcpy(&w, list + i, 4);
++        h = (h ^ w) * 16777619u;
++    }
++    return h;
++}
 +static BOOL batchAlike(const BatchPart* a, const BatchPart* b) {
 +    const MapObject *x = a->o->obj, *y = b->o->obj;
 +    const MapFileMesh *m = x->joints->parts[a->part].mesh, *n = y->joints->parts[b->part].mesh;
@@ -7418,13 +7444,16 @@ index 8171e3b4..6c2c8106 100644
 +    }
 +    batchLevels();
 +    for (i = 0; i < n; i++) {
++        sorted[i].mark = batchMark(&sorted[i]);
++    }
++    for (i = 0; i < n; i++) {
 +        if (!sorted[i].o->in || sorted[i].batch >= 0) {
 +            continue;
 +        }
 +        sorted[i].batch = out;
 +        with = 1;
 +        for (j = i + 1; j < n && with < 512; j++) {
-+            if (sorted[j].o->in && sorted[j].batch < 0 && sorted[j].o->level == sorted[i].o->level && batchAlike(&sorted[i], &sorted[j])) {
++            if (sorted[j].mark == sorted[i].mark && sorted[j].o->in && sorted[j].batch < 0 && sorted[j].o->level == sorted[i].o->level && batchAlike(&sorted[i], &sorted[j])) {
 +                sorted[j].batch = out;
 +                with++;
 +            }
@@ -7487,13 +7516,16 @@ index 8171e3b4..6c2c8106 100644
 +    }
 +    if (rememberable(obj) && (b->merged || b->count == 1)) {
 +        RememberSign s;
++        /* (a batch's place is its name, whatever the making: a new making is another draw, and the rest stay as they were) */
++        static const char names[BATCH_OBJECTS];
++        const void* const key = &names[b - sBatches[sBatchMakings - 1]];
 +        const u32 extra = (u32)sBatchMakings << 1 | (u32)(b->merged != 0);
 +        u32 q[6];
 +        rememberQuick(q, obj, p->part, rememberRoom(cam, camera), extra);
-+        state = rememberAskQuick(b, 0xFFFF, q, &id);
++        state = rememberAskQuick(key, 0xFFFF, q, &id);
 +        if (state < 0) {
 +            rememberSign(&s, obj, p->part, camera, extra);
-+            state = rememberAsk(b, 0xFFFF, &s, q, &id);
++            state = rememberAsk(key, 0xFFFF, &s, q, &id);
 +        }
 +        if (state == 2) {
 +            if (b->merged) {
@@ -7691,7 +7723,7 @@ index 8171e3b4..6c2c8106 100644
  /**
   * Per-frame map draw from mariost: recalculates the object matrices, skips hidden, empty,
   * group-member and fully transparent objects and those whose bounding box is out of view,
-@@ -2924,13 +4432,56 @@ void mapDisp(void) {
+@@ -2924,13 +4450,56 @@ void mapDisp(void) {
      }
  #endif
      entry = wp->entries;
@@ -7748,7 +7780,7 @@ index 8171e3b4..6c2c8106 100644
              if (obj->flags & MAPOBJ_FLAG_DISABLE)
                  continue;
              if ((obj->flags & MAPOBJ_FLAG_HIDE) && !(obj->flags & MAPOBJ_FLAG_OFFSCREEN))
-@@ -2951,10 +4502,20 @@ void mapDisp(void) {
+@@ -2951,10 +4520,20 @@ void mapDisp(void) {
                  continue;
              if (!(obj->flags & MAPOBJ_FLAG_NO_BLEND2) && (entry->flags & MAPENT_FLAG_BLEND2) && entry->blend2.a == 0)
                  continue;
@@ -7769,7 +7801,7 @@ index 8171e3b4..6c2c8106 100644
                  // the eight bounding-box corners, unrolled: the first one inside the view skips to `vis`
                  v.x = joint->bboxMax.x;
                  v.y = joint->bboxMax.y;
-@@ -3014,6 +4575,7 @@ void mapDisp(void) {
+@@ -3014,6 +4593,7 @@ void mapDisp(void) {
                  PSMTX44MultVec(camera->projection, &v, &v);
                  if (MAP_CLIP_IN(v))
                      goto vis;
@@ -7777,7 +7809,7 @@ index 8171e3b4..6c2c8106 100644
  #ifdef TARGET_PC
                  /* split screen: what the other players' view sees is drawn too (port/split_screen.h) */
                  if (portSplitScreenSeesBox(mtx, &joint->bboxMin, &joint->bboxMax))
-@@ -3063,7 +4625,7 @@ void mapDisp(void) {
+@@ -3063,7 +4643,7 @@ void mapDisp(void) {
  #ifdef TARGET_PC
      portRemakeMapDisp(); /* Remake maps: the remake room, when it stands in for this one */
  #endif
@@ -7786,7 +7818,7 @@ index 8171e3b4..6c2c8106 100644
      portWideMapDrawn(); /* widescreen: the bars per camera angle (port/src/aurora/widescreen_aurora.c) */
  #endif
  }
-@@ -4148,7 +5710,11 @@ static void mapSetMaterial(MapObject* obj, void* material) {
+@@ -4148,7 +5728,11 @@ static void mapSetMaterial(MapObject* obj, void* material) {
      for (i = mat->samplerCount - 1; i >= 0; i--) {
          sampler = mat->samplers[i];
          wp = mapGetWork();
@@ -7798,7 +7830,7 @@ index 8171e3b4..6c2c8106 100644
          desc = TEXGet(wp->entries[obj->groupIndex].tpl, k);
          if (desc->textureHeader->minLOD == desc->textureHeader->maxLOD) {
              mip = GX_FALSE;
-@@ -4159,6 +5725,9 @@ static void mapSetMaterial(MapObject* obj, void* material) {
+@@ -4159,6 +5743,9 @@ static void mapSetMaterial(MapObject* obj, void* material) {
                       (GXTexWrapMode)texwrap_tbl[sampler->wrapS], (GXTexWrapMode)texwrap_tbl[sampler->wrapT],
                       mip);
          GXInitTexObjLOD(&texObj, GX_LINEAR, GX_LINEAR, desc->textureHeader->minLOD, desc->textureHeader->maxLOD, desc->textureHeader->LODBias, GX_FALSE, desc->textureHeader->edgeLODEnable, GX_ANISO_1);
@@ -7808,7 +7840,7 @@ index 8171e3b4..6c2c8106 100644
          GXLoadTexObj(&texObj, (GXTexMapID)texIdx);
          texIdx++;
      }
-@@ -4412,6 +5981,10 @@ static void mapSetPolygon(MapObject* obj, MapFileMesh* mesh) {
+@@ -4412,6 +5999,10 @@ static void mapSetPolygon(MapObject* obj, MapFileMesh* mesh) {
              GXSetVtxAttrFmt(GX_VTXFMT0, GX_VA_TEX0 + i, GX_TEX_ST, GX_S16, (u8)wp->entries[obj->groupIndex].vcdTable->texFrac[i]);
              GXSetArray(GX_VA_TEX0 + i, mesh->vcdTable->texCoords[i]->data, 4);
          }
@@ -7819,7 +7851,7 @@ index 8171e3b4..6c2c8106 100644
          for (i = 0; i < mesh->displayListCount; i++) {
              GXCallDisplayList((void*)mesh->displayLists.packedLists[i].offset, mesh->displayLists.packedLists[i].size);
          }
-@@ -4524,6 +6097,21 @@ MapFileJoint* mapSearchDmdJoint(MapFileJoint* joint, const char* name) {
+@@ -4524,6 +6115,21 @@ MapFileJoint* mapSearchDmdJoint(MapFileJoint* joint, const char* name) {
      return mapSearchDmdJointSub2(joint, name, "|");
  }
  
@@ -7841,7 +7873,7 @@ index 8171e3b4..6c2c8106 100644
  /**
   * The map object of the active group whose joint is called name, or NULL;
   * the lookup behind the map object script helpers.
-@@ -4534,20 +6122,58 @@ MapObject* mapGetMapObj(const char* name) { // 1:1
+@@ -4534,20 +6140,58 @@ MapObject* mapGetMapObj(const char* name) { // 1:1
      int j;
      int i;
      MapObject* object;
@@ -7900,7 +7932,7 @@ index 8171e3b4..6c2c8106 100644
      return 0;
  }
  
-@@ -4568,9 +6194,11 @@ void mapObjFlagOn(const char* name, u32 flags) {
+@@ -4568,9 +6212,11 @@ void mapObjFlagOn(const char* name, u32 flags) {
      }
  #if VERSION <= VERSION_DEMO_JP
      obj->flags |= flags;
@@ -7912,7 +7944,7 @@ index 8171e3b4..6c2c8106 100644
      }
  #endif
  }
-@@ -4597,9 +6225,11 @@ void mapObjFlagOff(const char* name, u32 flags) {
+@@ -4597,9 +6243,11 @@ void mapObjFlagOff(const char* name, u32 flags) {
  static void mapFlgOn(MapObject* obj, u32 flags, BOOL doNext) {
  #if VERSION <= VERSION_DEMO_JP
      obj->flags |= flags;
@@ -7924,7 +7956,7 @@ index 8171e3b4..6c2c8106 100644
      }
  #endif
      if (obj->child) {
-@@ -4750,6 +6380,9 @@ void mapObjRotate(const char* name, f32 x, f32 y, f32 z) {
+@@ -4750,6 +6398,9 @@ void mapObjRotate(const char* name, f32 x, f32 y, f32 z) {
              MTXConcat(obj->transformMtx, rotX, obj->transformMtx);
          }
          obj->flags |= MAPOBJ_FLAG_TRANSFORM_MTX;
@@ -7934,7 +7966,7 @@ index 8171e3b4..6c2c8106 100644
          obj->flags |= MAPOBJ_FLAG_MTX_DIRTY;
      }
  }
-@@ -4769,6 +6402,9 @@ void mapObjTranslate(const char* name, f32 x, f32 y, f32 z) {
+@@ -4769,6 +6420,9 @@ void mapObjTranslate(const char* name, f32 x, f32 y, f32 z) {
          MTXTrans(trans, x / 10.0f, y / 10.0f, z / 10.0f);
          MTXConcat(obj->transformMtx, trans, obj->transformMtx);
          obj->flags |= MAPOBJ_FLAG_TRANSFORM_MTX;
@@ -7944,7 +7976,7 @@ index 8171e3b4..6c2c8106 100644
          obj->flags |= MAPOBJ_FLAG_MTX_DIRTY;
      }
  }
-@@ -4788,6 +6424,9 @@ void mapObjScale(const char* name, f32 x, f32 y, f32 z) {
+@@ -4788,6 +6442,9 @@ void mapObjScale(const char* name, f32 x, f32 y, f32 z) {
          MTXScale(scale, x, y, z);
          MTXConcat(obj->transformMtx, scale, obj->transformMtx);
          obj->flags |= MAPOBJ_FLAG_TRANSFORM_MTX;
@@ -8858,7 +8890,7 @@ index 2bfed38d..dd246275 100644
          }
      }
 diff --git a/src/effect/n64/eff_confetti_n64.c b/src/effect/n64/eff_confetti_n64.c
-index c999b084..adffa497 100644
+index c999b084..356c52c0 100644
 --- a/src/effect/n64/eff_confetti_n64.c
 +++ b/src/effect/n64/eff_confetti_n64.c
 @@ -1,4 +1,5 @@
@@ -8867,7 +8899,7 @@ index c999b084..adffa497 100644
  #include "eff/eff_n64.h"
  #include "eff/n64/eff_confetti_n64.h"
  #include "driver/camdrv.h"
-@@ -23,6 +24,14 @@ typedef struct EffConfettiN64Work {
+@@ -23,6 +24,35 @@ typedef struct EffConfettiN64Work {
      s32 camId;    // 0x34
  } EffConfettiN64Work;
  
@@ -8879,10 +8911,31 @@ index c999b084..adffa497 100644
 +void GXTtydPartFlags(u32 flags);
 +void GXTtydPartEnd(u32 nv, u32 ni, const u16* idx);
 +#endif
++#ifdef TTYD_GX_AURORA
++#define CONFETTI_SLOT 61 /* (animdrv.c leaves it free) */
++/* The TEV adds 0x3C to the texture by the colour, and what goes past white stays white; the renderer's program only mixes two
++ * colours by the texture. The picture's greys go from 0.8 to 0.93: the two are chosen to be right there. */
++static void confettiColors(const u8* col, u8 alpha, u32* black, u32* white) {
++    s32 k;
++    *black = 0;
++    *white = alpha;
++    for (k = 0; k < 3; k++) {
++        const f32 more = 60.0f / 255.0f, r = col[k] / 255.0f;
++        f32 lo = more, hi = more + r;
++        if (hi > 1.0f) {
++            const f32 mid = more + r * 0.87f;
++            hi = 1.0f;
++            lo = mid >= 1.0f ? 1.0f : 1.0f - (1.0f - mid) / 0.13f;
++        }
++        *black |= (u32)(lo * 255.0f + 0.5f) << (24 - 8 * k);
++        *white |= (u32)(hi * 255.0f + 0.5f) << (24 - 8 * k);
++    }
++}
++#endif
  static void effConfettiMain(EffectEntry* effect);
  static void effConfettiDisp(CameraId cameraId, EffectEntry* effect);
  
-@@ -322,6 +331,106 @@ static void effConfettiDisp(CameraId cameraId, EffectEntry* effect) {
+@@ -322,6 +352,110 @@ static void effConfettiDisp(CameraId cameraId, EffectEntry* effect) {
      GXSetTevAlphaIn(GX_TEVSTAGE0, GX_CA_ZERO, GX_CA_A0, GX_CA_TEXA, GX_CA_ZERO);
      GXSetNumTexGens(1);
      GXSetTexCoordGen2(GX_TEXCOORD0, GX_TG_MTX2x4, GX_TG_TEX0, GX_TEXMTX0, GX_FALSE, GX_PTIDENTITY);
@@ -8908,7 +8961,7 @@ index c999b084..adffa497 100644
 +            GXSetTevAlphaIn(GX_TEVSTAGE0, GX_CA_ZERO, GX_CA_RASA, GX_CA_TEXA, GX_CA_ZERO);
 +            GXSetTevColor(GX_TEVREG1, (GXColor){0x3C, 0x3C, 0x3C, 0});
 +            GXSetTexCoordGen2(GX_TEXCOORD0, GX_TG_MTX2x4, GX_TG_TEX0, GX_IDENTITY, GX_FALSE, GX_PTIDENTITY);
-+            if (GXTtydPartOk() && !GXTtydPartRefused(62)) { /* (extdrv.c's place) */
++            if (GXTtydPartOk() && !GXTtydPartRefused(CONFETTI_SLOT)) {
 +                /* (not corner by corner through GX either: each cost the console some 4 us, and a shower has 3200) */
 +                static u16 idx[64 * 4 * 6];
 +                u32* o = NULL;
@@ -8920,17 +8973,19 @@ index c999b084..adffa497 100644
 +                    }
 +                }
 +                for (i = 0; i < count; i++, w++) {
-+                    u32 rgba;
++                    u32 rgba, black, white;
 +                    if (w->delay > 0) {
 +                        continue;
 +                    }
 +                    if (o == NULL) {
-+                        o = GXTtydPartBegin(&mtx[0][0], NULL, NULL, 62);
-+                        GXTtydPartFlags(4); /* the texture GX has */
++                        o = GXTtydPartBegin(&mtx[0][0], NULL, NULL, CONFETTI_SLOT);
++                        GXTtydPartFlags(4 | 32); /* the texture GX has; the colours of its black and white are given */
 +                        n = 0;
 +                    }
 +                    col = &color_table[(i % 12) * 3];
-+                    rgba = (u32)col[0] << 24 | (u32)col[1] << 16 | (u32)col[2] << 8 | (u8)alpha;
++                    /* (no colour through the TEV here: only its alpha) */
++                    rgba = (u8)alpha;
++                    confettiColors(col, (u8)alpha, &black, &white);
 +                    off = ((i + anm_seq[(anm >> 1) % 6]) & 0xF) << 6;
 +                    for (v = 0; v < corners; v++, o += 9) {
 +                        const effN64Vtx* c = &shape[v];
@@ -8938,7 +8993,9 @@ index c999b084..adffa497 100644
 +                                           (c->t * (1.0f / 32.0f) + off) * 0.00390625f};
 +                        memcpy(o, at, sizeof at);
 +                        o[5] = rgba;
-+                        o[6] = o[7] = o[8] = 0;
++                        o[6] = black;
++                        o[7] = white;
++                        o[8] = 0;
 +                    }
 +                    n += corners;
 +                    if (n + corners > 64 * 16) {

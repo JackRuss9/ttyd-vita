@@ -294,6 +294,15 @@ Los lomos de los libros del estudio pierden su capa algún fotograma suelto.
 - **Lotes del mapa**: las parejas de piezas distinguen «en el mismo plano» de «justo delante», cuentan el lado visible y las piezas iguales; se miran en cada fotograma con cámara nueva; las que cambian de orden una y otra vez salen de los lotes. Lo que un grupo pinta después de una capa transparente va en su turno (`batchesLate`: carteles sobre pintadas).
 - Para PC: `TTYD_DEPTH_NOISE` (profundidad con ruido, como el redondeo de la Vita) y `TTYD_REMEMBER_SOME=n`.
 
+## Prueba 20 en consola
+- Mar y libros bien, plaza mejor (54-57). Puerto con la multitud: de 60 a ~50. Parón fijo en la intro cuando se va el cartero. Sin probar el cofre negro.
+
+## Cambios de la prueba 21
+- **Puerto**: el confeti usaba el hueco 62 de las partes, el de la multitud (extdrv.c). El renderer lo rechazaba (3.9: un color pasa de blanco) y con él a la multitud para el resto de la partida. Ahora tiene hueco propio (61) y manda sus dos colores en cada esquina (bandera 32 de `GXTtydPartFlags`).
+- **Parón de la intro**: los logros de Paper Cut decían su lista (unas 180 líneas) a los pocos segundos de cargar la partida, y cada línea era una escritura en la tarjeta en el hilo del juego: 1,1 s. Los logros no hacen nada en la Vita (ni página ni fichero): fuera.
+- **Registro**: las líneas se guardan en memoria y las escribe un hilo propio diez veces por segundo (vita_main.c). En un cierre se pueden perder las de la última décima.
+- **Lotes del mapa**: rehacerlos (65-94 ms en los cortes de cámara) ya no olvida las piezas guardadas, y las iguales se buscan por una marca.
+
 ## Siguiente
 1. Ver en consola lo que gana la prueba 15; después, lo que quede de `marioStDisp` y `animPoseDrawMtx`.
 2. Estados guardados, imágenes de LiveArea, programas USA y JPN.
