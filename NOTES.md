@@ -303,6 +303,12 @@ Los lomos de los libros del estudio pierden su capa algún fotograma suelto.
 - **Registro**: las líneas se guardan en memoria y las escribe un hilo propio diez veces por segundo (vita_main.c). En un cierre se pueden perder las de la última décima.
 - **Lotes del mapa**: rehacerlos (65-94 ms en los cortes de cámara) ya no olvida las piezas guardadas, y las iguales se buscan por una marca.
 
+## Prueba 21 en consola
+- Puerto con la multitud a 60, tik_19 (primer cofre negro) sin cierre, hasta tik_05 en la historia 17. Bajadas sueltas a 47-55 con el renderer parado en `task`.
+
+## Cambios de la prueba 22
+- **El ritmo del juego** (vi_pc.c): iba a 60,000 Hz y la pantalla de la Vita va a 59,94. Los 17 us de cada fotograma se acumulaban («render thread» sube de 2 a 16 ms en el registro) hasta llenar la cola de la pantalla; desde ahí `portGxSettle`, `portGxFrameBegin` y `GXDrawDone` esperaban hasta un fotograma entero. Ahora usa la frecuencia de la pantalla y, si el renderer se para más de 0,9 ms de media en 16 fotogramas, cede 0,1 ms por fotograma durante 90.
+
 ## Siguiente
 1. Ver en consola lo que gana la prueba 15; después, lo que quede de `marioStDisp` y `animPoseDrawMtx`.
 2. Estados guardados, imágenes de LiveArea, programas USA y JPN.

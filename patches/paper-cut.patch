@@ -2347,7 +2347,7 @@ index fd216038..71792c08 100644
 +
 +#endif
 diff --git a/port/src/headless/sdk/vi_pc.c b/port/src/headless/sdk/vi_pc.c
-index 3df2e81b..2d7d1b71 100644
+index 3df2e81b..6f246066 100644
 --- a/port/src/headless/sdk/vi_pc.c
 +++ b/port/src/headless/sdk/vi_pc.c
 @@ -43,7 +43,15 @@ static void sleepTicks(OSTime ticks) {
@@ -2387,7 +2387,53 @@ index 3df2e81b..2d7d1b71 100644
      if (sFast < 0) {
          sFast = getenv("TTYD_FAST") != NULL;
      }
-@@ -126,29 +143,70 @@ static void waitUntil(OSTime when) {
+@@ -123,32 +140,116 @@ static void waitUntil(OSTime when) {
+     }
+ }
+ 
++#ifdef __vita__
++/* The console's screen shows 59.94 pictures a second. At 60 the game gained 17 us on it each frame: in a minute and a half the
++ * pictures waiting were as many as there is room for, and from then on the renderer stopped, up to a whole frame, wherever the
++ * game next needed it. The game goes by the screen's own rate; and when the renderer begins to be stopped (a stall made up for
++ * leaves pictures waiting too) it gives way 0.1 ms a frame until there is some 9 ms of room. */
++#include <psp2/display.h>
++unsigned int aurora_ttyd_task_us(void);
++unsigned int gPaceGiven; /* times it gave way (the log) */
++static OSTime vitaField(void) {
++    static OSTime field;
++    static int give, rest;
++    static unsigned frames, waited;
++    OSTime now;
++    if (field == 0) {
++        float rate = 0.0f;
++        if (sceDisplayGetRefreshRate(&rate) < 0 || !(rate > 59.0f && rate < 61.0f)) {
++            rate = 59.94006f;
++        }
++        field = (OSTime)((double)OS_TIMER_CLOCK / rate);
++    }
++    now = field;
++    waited += aurora_ttyd_task_us();
++    if (++frames == 16) {
++        if (give == 0 && rest == 0 && waited > 16 * 900) {
++            give = 90;
++            rest = 90;
++            gPaceGiven++;
++        }
++        frames = waited = 0;
++    }
++    if (give > 0) {
++        give--;
++        now += OS_TIMER_CLOCK / 10000;
++    } else if (rest > 0) {
++        rest--;
++    }
++    return now;
++}
++#define FIELD_NOW() (portFieldRate() == 60 ? vitaField() : FIELD_TICKS)
++#else
++#define FIELD_NOW() FIELD_TICKS
++#endif
++
  static void paceFrame(void) {
      paceTestFrame();
      if (sNextRetrace == 0) {
@@ -2415,9 +2461,10 @@ index 3df2e81b..2d7d1b71 100644
 +        sNextRetrace = PACE_PEEK(); /* (read without moving the virtual clock: one game's only) */
      }
      sClockBack = 0;
-     sNextRetrace += FIELD_TICKS;
- }
- 
+-    sNextRetrace += FIELD_TICKS;
++    sNextRetrace += FIELD_NOW();
++}
++
 +#ifdef __vita__
 +#include "vita_port.h"
 +#endif
@@ -2429,7 +2476,7 @@ index 3df2e81b..2d7d1b71 100644
 +/* The game is behind: the frame to come should have begun over half a field ago (undrawn_pc.c). */
 +int portVitaBehind(void) {
 +    return sNextRetrace != 0 && (OSTime)portRealTime() - (sNextRetrace - FIELD_TICKS) > FIELD_TICKS / 2;
-+}
+ }
 +void portVitaClockFrame(void);
 +#endif
 +#ifdef TTYD_GX_AURORA
@@ -2438,7 +2485,7 @@ index 3df2e81b..2d7d1b71 100644
 +#else
 +#define UNDRAWN() 0
 +#endif
-+
+ 
  void VIWaitForRetrace(void) {
 +    const int undrawn = UNDRAWN(); /* a frame of the game's not shown: the picture begun waits for the next */
 +    (void)undrawn;
@@ -2464,7 +2511,7 @@ index 3df2e81b..2d7d1b71 100644
      if (!portPlatformPoll()) {
          exit(0);
      }
-@@ -165,6 +223,9 @@ void VIWaitForRetrace(void) {
+@@ -165,6 +266,9 @@ void VIWaitForRetrace(void) {
      portARQPoll();
      portShotFrame();
      portFastClockFrame();
@@ -2474,7 +2521,7 @@ index 3df2e81b..2d7d1b71 100644
      /* MusyX: render the audio of one video frame (null sink). */
      salPcHeadlessPump(1.0 / portFieldRate());
      portTraceFrame(sRetraceCount);
-@@ -177,7 +238,11 @@ void VIWaitForRetrace(void) {
+@@ -177,7 +281,11 @@ void VIWaitForRetrace(void) {
      }
  }
  

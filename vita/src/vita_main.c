@@ -306,6 +306,14 @@ static int statusThread(SceSize size, void* arg) {
             gShadowBatches[0] = gShadowBatches[1] = gCrowdBatches[0] = gCrowdBatches[1] = 0;
             gPartsSent = gMapBatches[0] = gMapBatches[1] = gMapBatches[2] = 0;
             gPosePlans[0] = gPosePlans[1] = gPosePlans[2] = gPosePlans[3] = 0;
+            {
+                extern unsigned gPaceGiven;
+                static unsigned given;
+                if (gPaceGiven != given) {
+                    printf("[vita] the game gave way to the screen %u times\n", gPaceGiven - given);
+                    given = gPaceGiven;
+                }
+            }
             portVitaTimes(shown);
             shown = 0;
             printf("[vita] frame %u, %u a second (%u shown), %u us of processor per frame, longest %u us (end of the drawing %u, wait for the GPU %u), sequence %d, heap %u KB\n", now, n, drawn,
@@ -487,7 +495,7 @@ int main(void) {
     scePowerSetGpuXbarClockFrequency(166);
     sceCtrlSetSamplingMode(SCE_CTRL_MODE_ANALOG_WIDE);
     screenInit();
-    printf("[vita] Paper Mario TTYD for the PS Vita, test 21 (%s), main at %p\n", PORT_GAME_ID, (void*)main);
+    printf("[vita] Paper Mario TTYD for the PS Vita, test 22 (%s), main at %p\n", PORT_GAME_ID, (void*)main);
     t = sceKernelCreateThread("ttyd_status", statusThread, 0x10000100 + 10, 0x10000, 0, SCE_KERNEL_CPU_MASK_USER_2, NULL);
     if (t >= 0) {
         sceKernelStartThread(t, 0, NULL);
