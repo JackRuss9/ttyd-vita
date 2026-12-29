@@ -242,6 +242,23 @@ Menús a 30 fps con el hilo de GX parado: winDisp, 14-26 ms. El barco al girar, 
 - Trucos: star_pieces, auto_stylish, no_enemy_escape (Dayzees y Bandits: sus escape_event), always_escape (respeta los combates sin huida).
 - Shaders de consola al día (338 programas, con el de la sombra de la valla).
 
+## Prueba 17 en consola
+
+Puerto a 60 estables, menús a 60, trucos (stylish, 999 star pieces) bien. gor_01, mediana 48. Barco llegando y girando, 45; telón, 45.
+
+## Cambios de la prueba 18
+
+- Error de las pruebas 16 y 17: los dibujos recordados no dejaban puestos el descarte de caras ni la niebla, y hay efectos (el polvo al
+  caer) que no los ponen y dependen de lo que hubiera antes: a veces no se veían. rememberLeave (mapdrv.c). Encontrado
+  comparando todos los fotogramas de gor_00 (5657) con y sin recordar: ahora, ninguna diferencia.
+- Telón: disp_maku esperaba en cada fotograma a que se dibujara todo (sysWaitDrawSync); aquí no hace falta.
+- Personajes: cada parte se manda con las posiciones y normales tal cual y el hilo de GX saca sus esquinas (GXTtydPartArrays,
+  `$TTYD_NO_PART_ARRAYS`). No van por dirección: la lógica del fotograma siguiente las cambia con el hilo aún leyendo.
+- Mapa: una firma corta por dibujo (rememberQuick; la entera cada 16), marcas de los materiales que cambian las animaciones, y
+  los lotes se repasan enteros solo si algo se movió.
+- Salpicaduras (effWaterDamage, las cinco del barco): un dibujo por efecto, no uno por gota. `$TTYD_NO_DROPS`.
+- Medidas en PC, 38 salas (historia 405): lo que más pesa tras gor_01 es gor_03, gor_02, tou_01, usu_00, usu_01, tou_03, tou_02 y nok_01.
+
 ## Siguiente
 - effStarStoneDisp_1/2 y effConfettiDisp en un mensaje por malla.
 1. Ver en consola lo que gana la prueba 15; después, lo que quede de `marioStDisp` y `animPoseDrawMtx`.

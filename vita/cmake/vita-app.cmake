@@ -35,7 +35,7 @@ endif()
 add_custom_command(OUTPUT ${_out}.vpk
     COMMAND ${VITASDK}/bin/vita-elf-create $<TARGET_FILE:ttyd> ${_out}.velf
     COMMAND ${VITASDK}/bin/vita-make-fself -c ${_out}.velf ${_out}.self
-    COMMAND ${VITASDK}/bin/vita-mksfoex -s TITLE_ID=${_id} -s APP_VER=00.17 -d ATTRIBUTE2=12
+    COMMAND ${VITASDK}/bin/vita-mksfoex -s TITLE_ID=${_id} -s APP_VER=00.18 -d ATTRIBUTE2=12
         "Paper Mario TTYD" ${_out}.sfo
     COMMAND ${VITASDK}/bin/vita-pack-vpk -s ${_out}.sfo -b ${_out}.self
         -a ${_v}/shader-bank/cache.pack=shader-bank/cache.pack -a ${_v}/shader-bank/glsl.index=shader-bank/glsl.index
