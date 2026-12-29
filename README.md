@@ -1,22 +1,37 @@
 # Paper Mario: The Thousand-Year Door for the PS Vita
 
-A native port, in its first steps, of the GameCube game to the PS Vita. It builds
+A native port of the GameCube game to the PS Vita. It builds
 [Paper Cut](https://github.com/LLCOOLT/paper-cut), the PC port of the game's
-[decompilation](https://github.com/LLCOOLT/ttyd). There is no emulator.
+[decompilation](https://github.com/LLCOOLT/ttyd), for the console's own processor and graphics chip. There is no emulator.
 
-> **Early.** The game runs, is drawn and saves on a console, too slowly in the busier rooms; sound, widescreen and
-> a much faster way to draw the rooms are being tested.
-> **No game data is included**: it reads your own disc.
+**No game data is included**: it reads your own disc.
+
+## State
+
+In testing, by one player so far: the prologue, from the boat to the Thousand-Year Door, has been played on a console, with
+its battles, menus, cutscenes and saves. Later chapters are untested on a console.
 
 | | |
 | --- | --- |
-| The game's code on the Vita | runs on a console at 60 frames a second (nothing drawn) |
-| Disc image | European (`G8MP01`), as `.ciso`, `.iso` or `.gcm`. The other two build, untested |
-| Picture | the GXM renderer of [tww-vita](https://github.com/JackRuss9/tww-vita) |
-| Saves | the game's own memory card |
+| Speed | 60 frames a second in most of the prologue, at the screen's full 960x544. Rogueport's main square is the heaviest room measured and can go below; so can some transitions |
+| Picture | 16:9 or 4:3, by the GXM renderer of [tww-vita](https://github.com/JackRuss9/tww-vita) |
 | Sound | music and effects |
-| Settings | D-pad right + Square in the game (`ux0:data/ttyd/settings.txt`) |
-| Cheats | D-pad left + Circle in the game (`ux0:data/ttyd/cheats.txt`) |
+| Saves | the game's own memory card, and an optional autosave |
+| Disc | European (`G8MP01`), as `.ciso`, `.iso` or `.gcm`. The American and Japanese versions are not supported yet |
+
+Known issues: the first time something is drawn its shader may be compiled, which can stop the picture for a moment.
+
+## Playing
+
+1. Install the VPK. The console needs `libshacccg.suprx` in `ur0:data/`.
+2. Copy your disc image to `ux0:data/ttyd/`, with any name.
+
+| Buttons, during the game | |
+| --- | --- |
+| D-pad right + Square | Settings: autosave, frame skip, volumes, 4:3 or 16:9, text speed, frames a second on screen, and the advanced ones |
+| D-pad left + Circle | Cheats: automatic action commands, guards and Stylish moves, Bingo, experience, coins, HP, FP and Star Power, and others. All off at first |
+
+They are kept in `settings.txt` and `cheats.txt` in the same folder. The log, for reporting a problem, is `ttyd.log` there.
 
 ## Building
 
@@ -28,12 +43,8 @@ scripts/setup.sh        # once: downloads and patches Paper Cut into work/
 scripts/build.sh eur    # work/build-eur/ttyd-vita.vpk
 ```
 
-`scripts/build.sh` still makes the program without the picture; how the renderer is added by hand is in
-[NOTES.md](NOTES.md). That build needs `libshacccg.suprx` in `ur0:data/`.
-
-Copy your disc image to `ux0:data/ttyd/`, with any name. The log is `ux0:data/ttyd/ttyd.log`.
-
-What is known so far is in [NOTES.md](NOTES.md) (in Spanish).
+`scripts/build.sh` alone still makes the program without the picture; how the renderer is added by hand is in
+[NOTES.md](NOTES.md) (in Spanish), with what each test version changed and why.
 
 ## Licence
 

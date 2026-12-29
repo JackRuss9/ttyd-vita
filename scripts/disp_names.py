@@ -8,11 +8,11 @@ table = sorted((int(l.split()[0], 16) & ~1, l.split()[2]) for l in names.splitli
 start = [a for a, _ in table]
 base = next(a for a, n in table if n == "portVitaTimes")
 for line in open(sys.argv[2], errors="replace"):
-    if "marioStDisp by function:" in line:
+    if "by function:" in line:
         out = []
-        for far, us in re.findall(r"(-?\d+):(\d+)", line):
+        for far, us in re.findall(r"(-?\d+):(\d+)", line.split("by function:")[1]):
             at = base + int(far)
             out.append(("(none)" if far == "0" else table[bisect.bisect(start, at & ~1) - 1][1]) + " " + us)
-        print(", ".join(out))
+        print(("  LATE FRAMES " + line.split("frames,")[0].split()[1] + ": " if "late frames" in line else "") + ", ".join(out))
     elif "map '" in line:
         print(line.strip()[:120])

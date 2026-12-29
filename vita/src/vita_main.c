@@ -162,6 +162,7 @@ int portVitaMenuPad(unsigned buttons);
 
 unsigned portDrawnCount(void); /* undrawn_pc.c */
 extern unsigned gPosePlans[4], gPartsSent, gMapBatches[4]; /* animdrv.c, mapdrv.c */
+extern unsigned int gPoseKeeps[3], gPaperKept[2]; /* animdrv.c */
 extern unsigned gShadowBatches[2], gCrowdBatches[2]; /* shadowdrv.c, extdrv.c */
 unsigned aurora_ttyd_xf_skipped(void);
 void aurora_vita_light_quad_stats(unsigned* out3); /* of the native draws: the whole program, the small one, with its test */
@@ -230,7 +231,9 @@ static int statusThread(SceSize size, void* arg) {
                 GXTtydRememberStats(r);
                 printf("[vita] map draws remembered: %u a frame from what is kept, %u as always; kept %u anew, %u not possible", gRemembered[0] / d, gRemembered[2] / d, r[1], r[2]);
                 aurora_ttyd_solid_stats(r);
-                printf("; %u draws of characters with a test, %u with none\n", r[0] / d, r[1] / d);
+                printf("; %u draws of characters with a test, %u with none; %u parts of characters from what is kept (%u stages, %u kept anew); paper captures %u measured, %u known\n", r[0] / d, r[1] / d,
+                       gPoseKeeps[0] / d, gPoseKeeps[1] / d, gPoseKeeps[2], gPaperKept[0], gPaperKept[1]);
+                gPoseKeeps[0] = gPoseKeeps[1] = gPoseKeeps[2] = gPaperKept[0] = gPaperKept[1] = 0;
                 gRemembered[0] = gRemembered[1] = gRemembered[2] = 0;
             }
             gShadowBatches[0] = gShadowBatches[1] = gCrowdBatches[0] = gCrowdBatches[1] = 0;
@@ -416,7 +419,7 @@ int main(void) {
     scePowerSetGpuXbarClockFrequency(166);
     sceCtrlSetSamplingMode(SCE_CTRL_MODE_ANALOG_WIDE);
     screenInit();
-    printf("[vita] Paper Mario TTYD for the PS Vita, test 18 (%s), main at %p\n", PORT_GAME_ID, (void*)main);
+    printf("[vita] Paper Mario TTYD for the PS Vita, test 19 (%s), main at %p\n", PORT_GAME_ID, (void*)main);
     t = sceKernelCreateThread("ttyd_status", statusThread, 0x10000100 + 10, 0x10000, 0, SCE_KERNEL_CPU_MASK_USER_2, NULL);
     if (t >= 0) {
         sceKernelStartThread(t, 0, NULL);

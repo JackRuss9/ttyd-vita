@@ -28,6 +28,7 @@ int gVitaFrameSkip = 0; /* undrawn_pc.c */
 int gVitaAutoAttack, gVitaAutoGuard, gVitaAutoSuperguard; /* gameplus_pc.c, battle_ac.c */
 int gVitaAutoStylish;   /* battle_acrobat.c */
 int gVitaAlwaysEscape, gVitaNoEnemyEscape; /* battle_event_default.c */
+int gVitaBingo;         /* battle_break_slot.c */
 int gVitaExp100;        /* gameplus2_pc.c */
 int gVitaExpTimes = 1;  /* gameplus2_pc.c */
 int aurora_vita_shaders_waiting(void);
@@ -55,7 +56,7 @@ static const int kRun[] = {100, 125, 150};
 #define NUM(a) (int)(sizeof(a) / sizeof((a)[0]))
 
 enum { S_AUTOSAVE, S_FRAMESKIP, S_MUSIC, S_SCREEN, S_FPS, S_NOTICE, S_SKIP, S_SOUNDS, S_TEXT, S_BASIC,
-       A_COPIES = S_BASIC, A_CROWD, A_CHARS, A_HITS, A_TEXTURES, A_BATCHES, A_MESHES, A_MATERIALS, A_NATIVE, A_PARALLEL, A_REMEMBER, A_SHADOWS, A_EXTRAS, A_SOLID, A_SOUND, A_TRIM, A_THREADS, S_COUNT };
+       A_COPIES = S_BASIC, A_CROWD, A_CHARS, A_HITS, A_TEXTURES, A_KEPT, A_BATCHES, A_MESHES, A_MATERIALS, A_NATIVE, A_PARALLEL, A_REMEMBER, A_SHADOWS, A_EXTRAS, A_SOLID, A_SOUND, A_TRIM, A_THREADS, S_COUNT };
 static Item sSettings[S_COUNT] = {
     {"autosave", "AUTOSAVE", kSteps, kSave, 5, 0},
     {"frame_skip", "FRAME SKIP (GAME SPEED)", kSteps, kSkip, 3, 0},
@@ -72,6 +73,7 @@ static Item sSettings[S_COUNT] = {
     {"fast_characters", "FAST CHARACTERS (NEXT START)", ONOFF, 1},
     {"fast_collisions", "FAST COLLISIONS (NEXT START)", ONOFF, 1},
     {"fast_textures", "FAST TEXTURES (NEXT START)", ONOFF, 1},
+    {"kept_parts", "KEPT CHARACTER PARTS (NEXT START)", ONOFF, 1},
     {"map_batches", "MAP PARTS TOGETHER (NEXT START)", ONOFF, 1},
     {"map_meshes", "MAP MESHES IN GPU MEMORY (NEXT START)", ONOFF, 1},
     {"material_reuse", "MATERIAL REUSE (NEXT START)", ONOFF, 1},
@@ -85,7 +87,7 @@ static Item sSettings[S_COUNT] = {
     {"texture_cleaning", "TEXTURE CLEANING", ONOFF, 1},
     {"threads", "THREE CORES (NEXT START)", ONOFF, 1},
 };
-enum { C_EXP100, C_COINS, C_PIECES, C_AUTO_ATTACK, C_AUTO_GUARD, C_AUTO_STYLISH, C_AUTO_SUPER, C_NO_ESCAPE, C_FOES, C_EXP, C_FP, C_HP, C_RUN, C_ESCAPE, C_STAR, C_COUNT };
+enum { C_EXP100, C_COINS, C_PIECES, C_AUTO_ATTACK, C_AUTO_GUARD, C_AUTO_STYLISH, C_AUTO_SUPER, C_BINGO, C_NO_ESCAPE, C_FOES, C_EXP, C_FP, C_HP, C_RUN, C_ESCAPE, C_STAR, C_COUNT };
 static Item sCheats[C_COUNT] = {
     {"exp_100", "100 STAR POINTS EACH BATTLE", ONOFF, 0},
     {"coins", "999 COINS", ONOFF, 0},
@@ -94,6 +96,7 @@ static Item sCheats[C_COUNT] = {
     {"auto_guard", "AUTO GUARD", ONOFF, 0},
     {"auto_stylish", "AUTO STYLISH", ONOFF, 0},
     {"auto_superguard", "AUTO SUPERGUARD", ONOFF, 0},
+    {"always_bingo", "BINGO ALWAYS WINS (NO POISON)", ONOFF, 0},
     {"no_enemy_escape", "ENEMIES CANNOT RUN AWAY", ONOFF, 0},
     {"weak_enemies", "ENEMIES WITH 1 HP", ONOFF, 0},
     {"exp_times", "EXPERIENCE (STAR POINTS)", kTimes, kTimesNames, 5, 1},
@@ -205,6 +208,7 @@ static void apply(void) {
     gVitaAutoGuard = sCheats[C_AUTO_GUARD].value;
     gVitaAutoSuperguard = sCheats[C_AUTO_SUPER].value;
     gVitaAutoStylish = sCheats[C_AUTO_STYLISH].value;
+    gVitaBingo = sCheats[C_BINGO].value;
     gVitaAlwaysEscape = sCheats[C_ESCAPE].value;
     gVitaNoEnemyEscape = sCheats[C_NO_ESCAPE].value;
     setPaperCut("autosave", sSettings[S_AUTOSAVE].value);
@@ -492,6 +496,10 @@ void portVitaMenuStart(void) {
     }
     if (!sSettings[A_TEXTURES].value) {
         setenv("TTYD_NO_FAST_TEXTURES", "1", 1);
+    }
+    if (!sSettings[A_KEPT].value) {
+        setenv("TTYD_NO_KEPT_PARTS", "1", 1);
+        setenv("TTYD_NO_PAPER_KEEP", "1", 1);
     }
     if (!sSettings[A_MESHES].value) {
         setenv("TTYD_NO_MESHES", "1", 1);

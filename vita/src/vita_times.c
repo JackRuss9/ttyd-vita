@@ -8,11 +8,13 @@
 #include "driver/animdrv.h"
 #include "driver/hitdrv.h"
 
+/* test 19: and what the frames that were late had, on their own: a drop of half a second is lost in the mean of five */
 #define PLAIN(X)                                                                                                          \
     X(marioStMain) X(marioStDisp) X(animMain) X(battleMain) X(camMain) X(mapMain) X(hitMain) X(evtmgrMain) X(mapDisp)      \
     X(marioMain) X(mobjMain) X(npcMain) X(fadeMain) X(lightMain) X(itemMain) X(caseMain) X(iconMain) X(extMain) X(winMain) \
     X(statusWinMain) X(effMain) X(shadowMain) X(windowMain) X(portGxFrameEnd) X(portGxFrameBegin) X(portGxDrain) \
     X(portGxSettle)
+#define LATE_US 17800
 #define OTHER(X) X(animPoseDrawMtx) X(hitCheckVecFilter) X(GXCallDisplayList) X(GXLoadTexObj) X(portGxMesh) X(animPoseMain)
 #define ID(name) Z_##name,
 #define NAME(name) #name,
@@ -33,10 +35,14 @@ static unsigned sGame[ZONES], sWork[WORKER], sTaken, sSince;
     sZone = Z_##name;                 \
     call;                             \
     sZone = before
+static void frameMark(void);
 #define WRAP(name)             \
     void __real_##name(void);  \
     void __wrap_##name(void) { \
         MARK(name, __real_##name()); \
+        if (Z_##name == Z_portGxFrameEnd) { \
+            frameMark(); \
+        } \
     }
 PLAIN(WRAP)
 
@@ -69,6 +75,36 @@ static struct {
 } sFns[FNS];
 void portVitaTimes(unsigned frames);
 
+/* this frame's, and the late frames' together */
+static struct {
+    unsigned short game[ZONES], work[WORKER], fn[FNS];
+} sNow;
+static unsigned sLateGame[ZONES], sLateWork[WORKER], sLateFn[FNS], sLate, sLateSamples, sLateUs, sLateLongest;
+static volatile unsigned sNowSamples;
+static void frameMark(void) {
+    static unsigned last;
+    const unsigned now = sceKernelGetProcessTimeLow(), took = now - last;
+    int i;
+    if (last != 0 && took > LATE_US && took < 400000) {
+        for (i = 0; i < ZONES; i++) {
+            sLateGame[i] += sNow.game[i];
+        }
+        for (i = 0; i < (int)WORKER; i++) {
+            sLateWork[i] += sNow.work[i];
+        }
+        for (i = 0; i < FNS; i++) {
+            sLateFn[i] += sNow.fn[i];
+        }
+        sLate++;
+        sLateSamples += sNowSamples;
+        sLateUs += took;
+        sLateLongest = took > sLateLongest ? took : sLateLongest;
+    }
+    memset(&sNow, 0, sizeof sNow);
+    sNowSamples = 0;
+    last = now;
+}
+
 static int sampler(SceSize size, void* arg) {
     (void)size;
     (void)arg;
@@ -76,6 +112,9 @@ static int sampler(SceSize size, void* arg) {
         const unsigned game = sZone, work = aurora_vita_zone;
         sGame[game < ZONES ? game : 0]++;
         sWork[work < WORKER ? work : 0]++;
+        sNow.game[game < ZONES ? game : 0]++;
+        sNow.work[work < WORKER ? work : 0]++;
+        sNowSamples++;
         sTaken++;
         if (game == Z_marioStDisp) {
             void* fn = gPortDispNow;
@@ -85,6 +124,7 @@ static int sampler(SceSize size, void* arg) {
             if (i < FNS) {
                 sFns[i].fn = fn;
                 sFns[i].n++;
+                sNow.fn[i]++;
             }
         }
         sceKernelDelayThread(930); /* (no divisor of a frame) */
@@ -122,6 +162,28 @@ void portVitaTimes(unsigned frames) { /* every 5 s, by the log's thread */
         const float each = (float)(now - sSince) / sTaken / frames;
         print("game", sGame, kNames, ZONES, each);
         print("renderer", sWork, kWorker, WORKER, each);
+        if (sLate != 0 && sLateSamples != 0) {
+            const float one = (float)sLateUs / sLateSamples / sLate;
+            printf("[vita] %u late frames, %u us each, the longest %u; by function:", sLate, sLateUs / sLate, sLateLongest);
+            for (int k = 0; k < 6; k++) {
+                int best = 0;
+                for (int i = 1; i < FNS; i++) {
+                    best = sLateFn[i] > sLateFn[best] ? i : best;
+                }
+                if (sLateFn[best] == 0) {
+                    break;
+                }
+                printf(" %d:%u", sFns[best].fn != NULL ? (int)((char*)sFns[best].fn - (char*)portVitaTimes) : 0, (unsigned)(sLateFn[best] * one));
+                sLateFn[best] = 0;
+            }
+            printf("\n");
+            print("late, game", sLateGame, kNames, ZONES, one);
+            print("late, renderer", sLateWork, kWorker, WORKER, one);
+        }
+        memset(sLateGame, 0, sizeof sLateGame);
+        memset(sLateWork, 0, sizeof sLateWork);
+        memset(sLateFn, 0, sizeof sLateFn);
+        sLate = sLateSamples = sLateUs = sLateLongest = 0;
         printf("[vita] marioStDisp by function:");
         for (int k = 0; k < 10; k++) {
             int best = 0;

@@ -1,5 +1,5 @@
 diff --git a/aurora-main/include/dolphin/gx/GXAurora.h b/aurora-main/include/dolphin/gx/GXAurora.h
-index 1c69fa7..ea7e313 100644
+index 1c69fa7..645ac9a 100644
 --- a/aurora-main/include/dolphin/gx/GXAurora.h
 +++ b/aurora-main/include/dolphin/gx/GXAurora.h
 @@ -2,6 +2,7 @@
@@ -10,7 +10,7 @@ index 1c69fa7..ea7e313 100644
  
  #if __cplusplus
  extern "C" {
-@@ -77,6 +78,31 @@ extern "C" {
+@@ -77,6 +78,40 @@ extern "C" {
  // tww-vita 04.12 NATIVE LINES: a strip of mDoExt_3DlineMat0_c (hair, ribbons): u16 vertices, u16 bytes of the
  // original draw, the positions in host order, then that draw.
  #define GX_LOAD_AURORA_NATIVE_LINE 0x003F
@@ -23,7 +23,16 @@ index 1c69fa7..ea7e313 100644
 +  u32 slot;
 +  f32 pos[12], tex[8];
 +  u32 texObj[20];
++  u32 keep; /* with flag 16: to be kept as this, id | generation << 16 */
 +} GXTtydPartHead;
++/* parts drawn from what was kept of them: how many (u16), and then each one's id and generation as above, and its matrix. All
++ * in the processor's byte order */
++#define GX_LOAD_AURORA_TTYD_KEPT_PARTS 0x0053
++#define GX_TTYD_KEPT_PARTS 4096
++typedef struct GXTtydKeptPart {
++  u32 keep;
++  f32 pos[12];
++} GXTtydKeptPart;
 +/* with flag 8, instead of the corners and the indices: this, the pose's positions and its normals as they are, three floats each */
 +typedef struct GXTtydPartTail {
 +  u64 idx, uvc; /* what never changes, by its address: ni indices and then each corner's position and normal; three words each */
@@ -445,7 +454,7 @@ index 7633ec8..20c2c40 100644
  
  void GXSetScissorBoxOffset(s32 x_off, s32 y_off) {
 diff --git a/aurora-main/lib/dolphin/gx/GXVert.cpp b/aurora-main/lib/dolphin/gx/GXVert.cpp
-index 5f26767..d172af5 100644
+index 5f26767..b8228d9 100644
 --- a/aurora-main/lib/dolphin/gx/GXVert.cpp
 +++ b/aurora-main/lib/dolphin/gx/GXVert.cpp
 @@ -17,6 +17,21 @@ static GXVtxFmt sBeginVtxFmt = GX_VTXFMT0;
@@ -488,7 +497,7 @@ index 5f26767..d172af5 100644
    CHECK(!sInBegin, "GXBegin: called without matching GXEnd");
    if (aurora_vita_begin_census)
      vita_begin_note(reinterpret_cast<uintptr_t>(__builtin_return_address(0)), nVerts);
-@@ -648,6 +666,213 @@ void GXBegin(GXPrimitive primitive, GXVtxFmt vtxFmt, u16 nVerts) {
+@@ -648,6 +666,235 @@ void GXBegin(GXPrimitive primitive, GXVtxFmt vtxFmt, u16 nVerts) {
    sInBegin = true;
    ensure_vtx_cache(vtxFmt);
    reset_attr_writer();
@@ -675,6 +684,28 @@ index 5f26767..d172af5 100644
 +  aurora::gx::fifo::publish_batched();
 +  ++aurora_ttyd_counts[6];
 +}
++// (after GXTtydPartBegin: the worker keeps the part as this)
++extern "C" void GXTtydPartKeep(u32 keep) {
++  auto* h = reinterpret_cast<GXTtydPartHead*>(s_partPacket + 8);
++  h->flags |= 16;
++  h->keep = keep;
++}
++// Parts that are kept (GXTtydPartKept says which: the same id and generation), with this frame's matrices.
++extern "C" void GXTtydPartsKept(const GXTtydKeptPart* parts, u32 n) {
++  sInBegin = false;
++  sVertsLeft = 0;
++  if (__gx->dirtyState != 0)
++    __GXSetDirtyState();
++  if (*reinterpret_cast<u32*>(&__gx->vNum) != 0)
++    __GXSendFlushPrim();
++  const u16 count = u16(n);
++  u8 head[5] = {GX_LOAD_AURORA, u8(GX_LOAD_AURORA_TTYD_KEPT_PARTS >> 8), u8(GX_LOAD_AURORA_TTYD_KEPT_PARTS)};
++  std::memcpy(head + 3, &count, 2);
++  aurora::gx::fifo::write_data(head, sizeof head);
++  aurora::gx::fifo::write_data(parts, n * sizeof *parts);
++  aurora::gx::fifo::publish_batched();
++  aurora_ttyd_counts[6] += n;
++}
 +// 4: with the texture GX has loaded in its map 0
 +extern "C" void GXTtydPartFlags(u32 flags) { reinterpret_cast<GXTtydPartHead*>(s_partPacket + 8)->flags |= flags; }
 +// texObj null: no texture (the TEV as set takes none)
@@ -702,7 +733,7 @@ index 5f26767..d172af5 100644
  }
  
  // tww-vita 03.38 AUTO NATIVE IMMEDIATE: a GXBegin/GXEnd draw with only a direct position, an
-@@ -727,7 +952,7 @@ static bool vita_auto_immediate() {
+@@ -727,7 +974,7 @@ static bool vita_auto_immediate() {
      ++st[2];
      return false;
    }
@@ -711,7 +742,7 @@ index 5f26767..d172af5 100644
      ++st[4];
      return false;
    }
-@@ -1352,8 +1577,10 @@ u32 aurora_vita_fast_vertex_writes = 0;
+@@ -1352,8 +1599,10 @@ u32 aurora_vita_fast_vertex_writes = 0;
  static inline void fast_advance(const AttrCacheEntry& entry) {
    sWriteAttr = entry.next;
    sWriteAttrComps = 0;
@@ -1132,7 +1163,7 @@ index 6d26802..78429bb 100644
    if (!aurora::native_frame_drawing_allowed() || !geometry.index_count)
      return;
 diff --git a/aurora-main/lib/gx/command_processor.cpp b/aurora-main/lib/gx/command_processor.cpp
-index c4cbc68..49ab4eb 100644
+index c4cbc68..90b28e4 100644
 --- a/aurora-main/lib/gx/command_processor.cpp
 +++ b/aurora-main/lib/gx/command_processor.cpp
 @@ -37,6 +37,9 @@
@@ -1231,19 +1262,20 @@ index c4cbc68..49ab4eb 100644
    s_n2dBpShadow[reg] = value;
    s_n2dBpValid[reg] = !s_n2dBpMasked && !action;
    s_n2dBpMasked = false;
-@@ -890,6 +926,11 @@ extern "C" void GXVitaWeatherBatchStats(u32* out2) {
+@@ -890,6 +926,12 @@ extern "C" void GXVitaWeatherBatchStats(u32* out2) {
  #define VITA_N2D_GEN() ((void)0)
  #endif
  
 +#if defined(TWW_GXM_RUNTIME_SHADERS) || defined(TTYD_PC_N2D)
 +static void vita_model_part(const u8* at);
++static bool vita_kept_parts(const u8* at, u32 n);
 +static bool ttyd_remember(const u8* at);
 +namespace fastmodel { static constexpr u32 kMax = 4096; }
 +#endif
  uint32_t process(const u8* data, u32 size, bool bigEndian) {
  #ifdef TWW_GXM_RUNTIME_SHADERS
    // Renderer allocations can outlive the current game scene heap.
-@@ -928,7 +969,7 @@ uint32_t process(const u8* data, u32 size, bool bigEndian) {
+@@ -928,7 +970,7 @@ uint32_t process(const u8* data, u32 size, bool bigEndian) {
        CHECK(pos + 4 <= size, "BP reg read overrun");
        u32 value = read_u32(data + pos, bigEndian);
        pos += 4;
@@ -1252,7 +1284,7 @@ index c4cbc68..49ab4eb 100644
        vita_n2d_gen_bp(value);
  #endif
        handle_bp(value, bigEndian);
-@@ -947,6 +988,20 @@ uint32_t process(const u8* data, u32 size, bool bigEndian) {
+@@ -947,6 +989,20 @@ uint32_t process(const u8* data, u32 size, bool bigEndian) {
  
      case CP_CMD_LOAD_XF_REG: {
        VITA_N2D_GEN();
@@ -1273,7 +1305,7 @@ index c4cbc68..49ab4eb 100644
        handle_xf(data, pos, size, bigEndian);
        break;
      }
-@@ -957,6 +1012,9 @@ uint32_t process(const u8* data, u32 size, bool bigEndian) {
+@@ -957,6 +1013,9 @@ uint32_t process(const u8* data, u32 size, bool bigEndian) {
      case CP_CMD_LOAD_INDX_D: {
        CHECK(pos + 4 <= size, "indexed XF read overrun");
        VITA_N2D_GEN();
@@ -1283,7 +1315,7 @@ index c4cbc68..49ab4eb 100644
        const u32 value = read_u32(data + pos, bigEndian);
        pos += 4;
  
-@@ -1014,7 +1072,7 @@ uint32_t process(const u8* data, u32 size, bool bigEndian) {
+@@ -1014,7 +1073,7 @@ uint32_t process(const u8* data, u32 size, bool bigEndian) {
      }
  
      case GX_LOAD_AURORA: {
@@ -1292,7 +1324,7 @@ index c4cbc68..49ab4eb 100644
        const unsigned long long tokT0 = ::aurora::gx::g_vitaWorkerProf ? sceKernelGetProcessTimeWide() : 0ull;
        // 03.22 NATIVE PARTICLES: handled here so a full batch can retry the whole command.
        if (size - pos >= 85 && read_u16(data + pos, bigEndian) == GX_LOAD_AURORA_NATIVE_PARTICLE) {
-@@ -1052,6 +1110,32 @@ uint32_t process(const u8* data, u32 size, bool bigEndian) {
+@@ -1052,6 +1111,42 @@ uint32_t process(const u8* data, u32 size, bool bigEndian) {
          vita_vprof_token(1, tokT0);
          continue;
        }
@@ -1301,6 +1333,16 @@ index c4cbc68..49ab4eb 100644
 +        if (!ttyd_remember(data + pos + 2))
 +          return commandStart;
 +        pos += 2 + sizeof(GXTtydRemember);
++        continue;
++      }
++      if (size - pos >= 4 && read_u16(data + pos, bigEndian) == GX_LOAD_AURORA_TTYD_KEPT_PARTS) {
++        u16 n;
++        std::memcpy(&n, data + pos + 2, 2);
++        CHECK(size - pos >= 4 + n * sizeof(GXTtydKeptPart), "GX_LOAD_AURORA_TTYD_KEPT_PARTS read overrun");
++        if (!vita_kept_parts(data + pos + 4, n))
++          return commandStart;
++        pos += 4 + n * sizeof(GXTtydKeptPart);
++        vita_vprof_token(1, tokT0);
 +        continue;
 +      }
 +      // ttyd-vita MODEL PARTS
@@ -1325,7 +1367,7 @@ index c4cbc68..49ab4eb 100644
        // 04.12 NATIVE LINES: a lit strip, natively or by its original draw.
        if (size - pos >= 6 && read_u16(data + pos, bigEndian) == GX_LOAD_AURORA_NATIVE_LINE) {
          // 04.25: bit 15 of the count, a strip with texture coordinates (after its positions).
-@@ -1145,8 +1229,10 @@ uint32_t process(const u8* data, u32 size, bool bigEndian) {
+@@ -1145,8 +1240,10 @@ uint32_t process(const u8* data, u32 size, bool bigEndian) {
          vita_vprof_token(4, tokT0);
          continue;
        }
@@ -1336,7 +1378,7 @@ index c4cbc68..49ab4eb 100644
          const auto address = read_u64(data + pos + 2, bigEndian);
          if (handle_prepared_shape(reinterpret_cast<const void*>(address)) == DrawStep::BatchFull)
            return commandStart;
-@@ -1154,11 +1240,16 @@ uint32_t process(const u8* data, u32 size, bool bigEndian) {
+@@ -1154,11 +1251,16 @@ uint32_t process(const u8* data, u32 size, bool bigEndian) {
          vita_vprof_token(3, tokT0);
          continue;
        }
@@ -1353,7 +1395,7 @@ index c4cbc68..49ab4eb 100644
          // Destroying or invalidating textures, tasks: forget the shadows.
          if (size - pos >= 2) {
            const u16 sub = read_u16(data + pos, bigEndian);
-@@ -2705,7 +2796,7 @@ static void handle_draw_overrun(u8 cmd, u16 vtxCount, u32 vtxSize, u32 totalVtxB
+@@ -2705,7 +2807,7 @@ static void handle_draw_overrun(u8 cmd, u16 vtxCount, u32 vtxSize, u32 totalVtxB
  }
  
  // Draw command handler - parses vertices inline and caches results
@@ -1362,7 +1404,7 @@ index c4cbc68..49ab4eb 100644
  // 04.05: the vertex size of a format, without making it the last one (that dirties the GX state).
  static u32 calculate_vtx_size_quiet(GXVtxFmt fmt) {
    if (g_gxState.lastVtxFmt == fmt)
-@@ -2760,6 +2851,16 @@ static u32 calculate_last_vtx_size(GXVtxFmt fmt) {
+@@ -2760,6 +2862,16 @@ static u32 calculate_last_vtx_size(GXVtxFmt fmt) {
  struct PreparedShape;
  namespace { struct RoomArrays; }
  #endif
@@ -1379,7 +1421,7 @@ index c4cbc68..49ab4eb 100644
  static void handle_draw_unmerged(GXPrimitive prim, GXVtxFmt fmt, u16 vtxCount,
                                   gfx::Range vertRange, uint16_t usedPnMtxMask,
                                   HashType matrixTopologySignature, HashType geometrySignature, bool interpolationIdentityActive
-@@ -3730,6 +3831,9 @@ static DrawStep handle_merged_run(u8 cmd, GXPrimitive prim, u16 firstCount, u32
+@@ -3730,6 +3842,9 @@ static DrawStep handle_merged_run(u8 cmd, GXPrimitive prim, u16 firstCount, u32
  }
  #endif
  
@@ -1389,7 +1431,7 @@ index c4cbc68..49ab4eb 100644
  static DrawStep handle_draw(u8 cmd, const u8* data, u32& pos, u32 size, bool bigEndian) {
    VITA_ZONE(VZ_GX_DRAW);
  #ifdef __vita__
-@@ -3766,6 +3870,8 @@ static DrawStep handle_draw(u8 cmd, const u8* data, u32& pos, u32 size, bool big
+@@ -3766,6 +3881,8 @@ static DrawStep handle_draw(u8 cmd, const u8* data, u32& pos, u32 size, bool big
      pos += totalVtxBytes;
      return DrawStep::Next;
    }
@@ -1398,7 +1440,7 @@ index c4cbc68..49ab4eb 100644
  
  #ifdef __vita__
    vita_dirty_draw(g_gxState.stateDirty);
-@@ -4160,6 +4266,10 @@ struct PreparedShape {
+@@ -4160,6 +4277,10 @@ struct PreparedShape {
    std::array<AttrConfig, MaxVtxAttr> nativeAttrs{};
    gfx::PipelineRef lastNativeGX = 0;
    gfx::PipelineRef lastNativePipeline = 0;
@@ -1409,7 +1451,7 @@ index c4cbc68..49ab4eb 100644
  
    ~PreparedShape() {
      if (nativeMemory.data()) {
-@@ -5783,7 +5893,7 @@ static bool world_geometry_layout(const GXVtxDescList* desc, const GXVtxAttrFmtL
+@@ -5783,7 +5904,7 @@ static bool world_geometry_layout(const GXVtxDescList* desc, const GXVtxAttrFmtL
      mapping.nrmIndexCount = 1;
      // J3DShape::makeVtxArrayCmd supplies these strides for VTX1.
      if (i <= GX_VA_NRM)
@@ -1418,7 +1460,7 @@ index c4cbc68..49ab4eb 100644
      else if (i <= GX_VA_CLR1)
        mapping.stride = 4;
      else
-@@ -5830,6 +5940,128 @@ extern "C" void aurora_vita_prepare_world_shape(const void* original, const void
+@@ -5830,6 +5951,128 @@ extern "C" void aurora_vita_prepare_world_shape(const void* original, const void
    s_worldNativeReady.fetch_add(1, std::memory_order_relaxed);
  }
  
@@ -1547,7 +1589,7 @@ index c4cbc68..49ab4eb 100644
  extern "C" u32 aurora_vita_native_world_take_submissions();
  
  extern "C" void aurora_vita_world_geometry_stats(u32* stats) {
-@@ -5976,7 +6208,13 @@ extern "C" void aurora_vita_native_room_stats(u32* stats) {
+@@ -5976,7 +6219,13 @@ extern "C" void aurora_vita_native_room_stats(u32* stats) {
      stats[8 + i] = s_nativeRoomRejects[i].exchange(0, std::memory_order_relaxed);
  }
  
@@ -1561,7 +1603,7 @@ index c4cbc68..49ab4eb 100644
  static DrawStep handle_prepared_shape(const void* original) {
    VITA_ZONE(VZ_PREPARED);
    const unsigned long long t0 = ::aurora::gx::g_vitaWorkerProf ? sceKernelGetProcessTimeWide() : 0ull;
-@@ -6107,6 +6345,46 @@ static DrawStep handle_prepared_shape_body(const void* original, std::shared_ptr
+@@ -6107,6 +6356,46 @@ static DrawStep handle_prepared_shape_body(const void* original, std::shared_ptr
        return NativeRoomReject::Capture;
      return NativeRoomReject::Count;
    }();
@@ -1608,7 +1650,7 @@ index c4cbc68..49ab4eb 100644
    if (shape->fallbackOffset || reject != NativeRoomReject::Count) {
      if (reject != NativeRoomReject::Count && shape->fallbackOffset == 0 && shape->nativeMode != 0 &&
          shape->nativeMode <= s_nativeRoomMode.load(std::memory_order_relaxed))
-@@ -6122,7 +6400,7 @@ static DrawStep handle_prepared_shape_body(const void* original, std::shared_ptr
+@@ -6122,7 +6411,7 @@ static DrawStep handle_prepared_shape_body(const void* original, std::shared_ptr
      return DrawStep::Next;
    }
  
@@ -1617,7 +1659,7 @@ index c4cbc68..49ab4eb 100644
      return DrawStep::Next;
  
    // Only uniforms need staging. All three vertex/index buffers are resident.
-@@ -6141,7 +6419,9 @@ static DrawStep handle_prepared_shape_body(const void* original, std::shared_ptr
+@@ -6141,7 +6430,9 @@ static DrawStep handle_prepared_shape_body(const void* original, std::shared_ptr
      s_plainPreparedDraws.fetch_add(1, std::memory_order_relaxed);
  
    gfx::retain_staging_arrays(shape);
@@ -1627,7 +1669,7 @@ index c4cbc68..49ab4eb 100644
    s_preparedDraws.fetch_add(1, std::memory_order_relaxed);
    return DrawStep::Next;
  }
-@@ -6373,7 +6653,16 @@ static void handle_draw_unmerged(GXPrimitive prim, GXVtxFmt fmt, u16 vtxCount,
+@@ -6373,7 +6664,16 @@ static void handle_draw_unmerged(GXPrimitive prim, GXVtxFmt fmt, u16 vtxCount,
        .nativeWorldGeometry = nativePipeline && prepared->nativeMode == WorldGeometry,
  #endif
    });
@@ -1645,7 +1687,7 @@ index c4cbc68..49ab4eb 100644
  #ifdef __vita__
    if (&pipelineState != &baseState) {
      auto& heat = s_colourHeat[(baseState.configHash ^ (baseState.configHash >> 17)) & 255];
-@@ -6430,7 +6719,7 @@ std::string read_string(const u8* data, u32& pos, u32 size, bool bigEndian) {
+@@ -6430,7 +6730,7 @@ std::string read_string(const u8* data, u32& pos, u32 size, bool bigEndian) {
    return str;
  }
  
@@ -1654,7 +1696,7 @@ index c4cbc68..49ab4eb 100644
  // 03.13 NATIVE 2D (GXAurora.h GXVitaNativeQuad). A HUD quad costs the GX path a pipeline lookup,
  // a uniform block, its vertex arrays and a recorded GX draw (~50 us on this thread); here it is its
  // texture binding and 4 clip-space vertices, and runs of quads with the same texture and state join
-@@ -6577,7 +6866,10 @@ static void vita_native_quads(GXVitaNativeQuadData* ins, u32 n, u32 test, const
+@@ -6577,7 +6877,10 @@ static void vita_native_quads(GXVitaNativeQuadData* ins, u32 n, u32 test, const
    if (n == 0)
      return;
    // What the program has to do (gl::draw_native_2d).
@@ -1666,7 +1708,7 @@ index c4cbc68..49ab4eb 100644
    if (test) {
      bool range = false;
      test = vita_n2d_range(test, range);
-@@ -6906,15 +7198,17 @@ static std::atomic<u32> s_fogQuads{0}, s_noTexQuads{0};
+@@ -6906,15 +7209,17 @@ static std::atomic<u32> s_fogQuads{0}, s_noTexQuads{0};
  // its black and white: the TEV output is linear in them, the fog too (alpha untouched).
  extern "C" int aurora_vita_fast_smoke;
  int aurora_vita_fast_smoke = 1; // 04.17 vita_menu.cpp FAST SMOKE
@@ -1687,7 +1729,7 @@ index c4cbc68..49ab4eb 100644
      f = ::aurora::gx::vita_fog_uniform();
      const bool flip = (vp.znear <= vp.zfar) == UseReversedZ;
      proj = g_gxState.proj;
-@@ -8213,16 +8507,920 @@ extern "C" void GXVitaImmLitStats(unsigned long long* out5) {
+@@ -8213,16 +8518,1197 @@ extern "C" void GXVitaImmLitStats(unsigned long long* out5) {
  }
  
  static bool vita_native_depth_filter(const u8* quad, u32 per, bool hasMtx); // 04.05
@@ -1748,6 +1790,8 @@ index c4cbc68..49ab4eb 100644
 +  return true;
 +}
 +// --- the TEV: what each lit colour becomes (the fits stay when the TEV is only set again as it was)
++// ttyd-vita KEPT PARTS: and each of the last sixteen states has its own number, so what is worked out for one is good when a
++// character's turn comes again.
 +struct Fit { u32 key, gen, black, white; };
 +struct TevState {
 +  std::array<TevStage, 4> stages;
@@ -1759,7 +1803,13 @@ index c4cbc68..49ab4eb 100644
 +static u32 fitGen = 1, tevSeen = 0, test = 0;
 +static u32 no = 0; // what the last part refused failed at: 1 light, 2 TEV, 3 a colour through it (and its reason << 8), 4 blending, 5 texture
 +static bool tevOk = false, texAlpha = false, fog = false, haveTest = false;
-+static u8 tevState[sizeof(TevState)];
++static struct TevKept {
++  u8 state[sizeof(TevState)];
++  u32 gen = 0, test = 0, used = 0;
++  bool haveTest = false, texAlpha = false;
++} tevKept[16];
++static TevKept* tevNow = nullptr;
++static u32 tevUse = 0;
 +static bool set_tev() {
 +  auto& gs = g_gxState;
 +  if (tevSeen != s_tevGen) {
@@ -1775,14 +1825,30 @@ index c4cbc68..49ab4eb 100644
 +                          gs.alphaCompare.ref1, u32(gs.zCompLocBeforeTex), u32(gs.depthUpdate),
 +                          u32(gs.blendMode) << 16 | u32(gs.blendFacSrc) << 8 | u32(gs.blendFacDst)};
 +    std::memcpy(now + offsetof(TevState, rest), rest, sizeof rest);
-+    if (std::memcmp(tevState, now, sizeof now) != 0) {
-+      std::memcpy(tevState, now, sizeof now);
-+      if (++fitGen == 0) {
-+        std::memset(fits, 0, sizeof fits);
-+        fitGen = 1;
++    if (tevNow == nullptr || std::memcmp(tevNow->state, now, sizeof now) != 0) {
++      static u32 gens = 0;
++      TevKept *found = nullptr, *old = &tevKept[0];
++      for (auto& k : tevKept) {
++        if (k.gen != 0 && std::memcmp(k.state, now, sizeof now) == 0) {
++          found = &k;
++          break;
++        }
++        if (k.used < old->used)
++          old = &k;
 +      }
-+      haveTest = texAlpha = false;
++      if (found == nullptr) {
++        found = old;
++        std::memcpy(found->state, now, sizeof now);
++        found->gen = ++gens;
++        found->haveTest = found->texAlpha = false;
++      }
++      tevNow = found;
++      fitGen = found->gen;
++      test = found->test;
++      haveTest = found->haveTest;
++      texAlpha = found->texAlpha;
 +    }
++    tevNow->used = ++tevUse;
 +    fog = gs.fog.type != GX_FOG_NONE;
 +  }
 +  return tevOk;
@@ -1805,11 +1871,16 @@ index c4cbc68..49ab4eb 100644
 +    haveTest = true;
 +  }
 +  texAlpha |= alpha;
++  if (tevNow != nullptr) {
++    tevNow->test = test;
++    tevNow->haveTest = haveTest;
++    tevNow->texAlpha = texAlpha;
++  }
 +  f = {key, fitGen, black, white};
 +  return &f;
 +}
 +static inline const Fit* fit(u32 key) {
-+  Fit& f = fits[(key * 2654435761u) >> 23];
++  Fit& f = fits[((key ^ fitGen * 40503u) * 2654435761u) >> 23];
 +  return f.gen == fitGen && f.key == key ? &f : make_fit(f, key);
 +}
 +// --- each vertex: nine words, position, texture coordinates, colour (RGBA from the top), normal
@@ -2224,6 +2295,266 @@ index c4cbc68..49ab4eb 100644
 +  for (auto& r : s_partRefused)
 +    r.store(0, std::memory_order_relaxed);
 +}
++// KEPT PARTS. Nine parts of ten of the characters are, frame after frame, the same few corners in another place, and to work each
++// one out again took the game some 15 us and this thread some 35. A part is kept with its corners as they left the game but for its
++// matrix (its texture's already applied), and what the TEV makes of its colours; the game sends its number and its matrix.
++namespace kept {
++struct Item {
++  u32 keep = 0;
++  u16 nv = 0, ni = 0;
++  bool noTex = false;
++  u32 fit = 0, source = 0, low = 255; // the TEV state its colours are for, and what they came from
++  GXTexObj_ tex;
++  std::vector<u32> data; // nv * 9 words, nv blacks, nv whites, ni indices
++};
++static std::vector<Item> items;
++static std::atomic<u32> ready[GX_TTYD_KEPT_PARTS];
++static std::atomic<u32> drawn;
++static void put(u32 keep, const u32* words, u32 nv, const u16* tris, u32 ni, const fastmodel::Place& pl, bool textured) {
++  if (items.empty())
++    items.resize(GX_TTYD_KEPT_PARTS);
++  Item& it = items[keep & (GX_TTYD_KEPT_PARTS - 1)];
++  it.keep = keep;
++  it.nv = u16(nv);
++  it.ni = u16(ni);
++  it.noTex = pl.noTex;
++  it.fit = 0;
++  it.tex = textured ? g_gxState.loadedTextures[0] : GXTexObj_{};
++  it.data.resize(nv * 11 + (ni + 1) / 2);
++  std::memcpy(it.data.data(), words, nv * 36);
++  for (u32 i = 0; i < nv && !pl.noTex && pl.hasTex; ++i) {
++    float uv[2], out[2];
++    std::memcpy(uv, words + i * 9 + 3, 8);
++    out[0] = pl.tex[0] * uv[0] + pl.tex[1] * uv[1] + pl.tex[2] + pl.tex[3];
++    out[1] = pl.tex[4] * uv[0] + pl.tex[5] * uv[1] + pl.tex[6] + pl.tex[7];
++    std::memcpy(it.data.data() + i * 9 + 3, out, 8);
++  }
++  std::memcpy(it.data.data() + nv * 11, tris, ni * 2);
++  ready[keep & (GX_TTYD_KEPT_PARTS - 1)].store(keep, std::memory_order_release);
++}
++} // namespace kept
++extern "C" u32 GXTtydPartKept(u32 id) { return kept::ready[id & (GX_TTYD_KEPT_PARTS - 1)].load(std::memory_order_acquire); }
++extern "C" u32 GXTtydPartsKeptDrawn() { return kept::drawn.exchange(0, std::memory_order_relaxed); }
++static void normals_matrix(const float* m, float* n) {
++  n[0] = m[5] * m[10] - m[6] * m[9];
++  n[1] = m[6] * m[8] - m[4] * m[10];
++  n[2] = m[4] * m[9] - m[5] * m[8];
++  n[3] = m[9] * m[2] - m[10] * m[1];
++  n[4] = m[10] * m[0] - m[8] * m[2];
++  n[5] = m[8] * m[1] - m[9] * m[0];
++  n[6] = m[1] * m[6] - m[2] * m[5];
++  n[7] = m[2] * m[4] - m[0] * m[6];
++  n[8] = m[0] * m[5] - m[1] * m[4];
++  const float det = m[0] * n[0] + m[1] * n[1] + m[2] * n[2];
++  const float k = det != 0.f ? 1.f / det : 1.f;
++  for (int i = 0; i < 9; ++i)
++    n[i] *= k;
++}
++static bool vita_kept_parts(const u8* at, u32 n) { // false: no room in this batch, nothing done
++  using namespace fastmodel;
++  using kept::Item;
++  VITA_ZONE(VZ_IMMEDIATE);
++  if (kept::items.empty())
++    return true;
++  gfx::StagingSizes demand{4096, 0, 1024, 0};
++  for (u32 i = 0; i < n; ++i) {
++    u32 keep;
++    std::memcpy(&keep, at + i * sizeof(GXTtydKeptPart), 4);
++    const Item& it = kept::items[keep & (GX_TTYD_KEPT_PARTS - 1)];
++    demand[0] += it.nv * sizeof(VitaN2dVertex) + 4;
++    demand[2] += it.ni * 2 + 4;
++  }
++  if (!gfx::staging_has_space(demand))
++    return false;
++  auto& gs = g_gxState;
++  const GXTexObj_ before = gs.loadedTextures[0];
++  GXBindGroups groups;
++  const Item* grouped = nullptr;
++  const uint64_t epoch = gfx::staging_epoch();
++  auto* lastDraw = gfx::get_last_draw_command<DrawData>();
++  for (u32 i = 0; i < n; ++i) {
++    GXTtydKeptPart p;
++    std::memcpy(&p, at + i * sizeof p, sizeof p);
++    Item& it = kept::items[p.keep & (GX_TTYD_KEPT_PARTS - 1)];
++    if (it.keep != p.keep)
++      continue;
++    if (i + 1 < n) {
++      u32 next;
++      std::memcpy(&next, at + (i + 1) * sizeof p, 4);
++      const Item& ahead = kept::items[next & (GX_TTYD_KEPT_PARTS - 1)];
++      __builtin_prefetch(&ahead);
++      __builtin_prefetch(ahead.data.data());
++    }
++    gs.loadedTextures[0] = it.tex.data != nullptr ? it.tex : before; // (nothing: whatever is there, as always)
++    bool ok = set_lights(5u) && set_tev();
++    if (ok)
++      set_raster();
++    const u16* tris = reinterpret_cast<const u16*>(it.data.data() + it.nv * 11);
++    if (!ok || c.lit || fog || ras.index < 0) { // the long way: a light, or a fog, goes by the place
++      if (ok) {
++        Place pl;
++        std::memcpy(pl.pos, p.pos, sizeof pl.pos);
++        normals_matrix(p.pos, pl.nrm);
++        pl.noTex = it.noTex;
++        pl.hasTex = false;
++        vertices(it.data.data(), it.nv, pl);
++        ok = send(it.nv, tris, it.ni);
++        lastDraw = gfx::get_last_draw_command<DrawData>();
++        grouped = nullptr;
++      }
++      if (!ok) { // (the game sends all of it again, and finds out why)
++        kept::ready[p.keep & (GX_TTYD_KEPT_PARTS - 1)].store(0, std::memory_order_release);
++        it.keep = 0;
++      }
++      continue;
++    }
++    u32 *black = it.data.data() + it.nv * 9, *white = black + it.nv;
++    const u32 source = c.vertex ? 0 : constant_key() | 1u << 31 | 1;
++    if (it.fit != fitGen || it.source != source) {
++      const u32 constant = c.vertex ? 0 : constant_key();
++      it.low = 255;
++      const Fit* f = nullptr;
++      u32 last = 0;
++      for (u32 k = 0; k < it.nv; ++k) {
++        const u32 key = c.vertex ? it.data[k * 9 + 5] : constant;
++        if (f == nullptr || key != last) {
++          last = key;
++          if ((f = fit(key)) == nullptr)
++            break;
++        }
++        black[k] = f->black;
++        white[k] = f->white;
++        it.low = std::min(it.low, f->white & 0xFFu);
++      }
++      if (f == nullptr) {
++        tevOk = false;
++        kept::ready[p.keep & (GX_TTYD_KEPT_PARTS - 1)].store(0, std::memory_order_release);
++        it.keep = 0;
++        continue;
++      }
++      it.fit = fitGen;
++      it.source = source;
++    }
++    // (as send(), from here on)
++    u32 testNow = test;
++    u8 kind = 0;
++    if (testNow) {
++      bool range = false;
++      testNow = vita_n2d_range(testNow, range);
++      if (testNow == ~0u)
++        continue;
++      kind |= testNow ? 2 : 0;
++      kind |= range ? 0 : 1;
++    }
++    if (grouped == nullptr || std::memcmp(&grouped->tex, &it.tex, sizeof it.tex) != 0) {
++      if (!vita_model_texture(groups)) {
++        grouped = nullptr;
++        kept::ready[p.keep & (GX_TTYD_KEPT_PARTS - 1)].store(0, std::memory_order_release);
++        it.keep = 0;
++        continue;
++      }
++      grouped = &it;
++    }
++    int raster = ras.index;
++    if (aurora_ttyd_solid && !(kind & 1)) {
++      const auto* group = groups.resolvedTextureBindGroup;
++      if (!texAlpha || (group != nullptr && group->textures[0].ref && group->textures[0].ref->opaque)) {
++        const u32 from = testNow ? (testNow >> 16) & 0xFFu : 0u, to = testNow ? testNow & 0xFFu : 255u;
++        if (testNow && it.low >= from && to == 255u) {
++          testNow = 0;
++          kind = 0;
++        }
++        if (it.low == 255 && testNow == 0 && ras.solid >= 0)
++          raster = ras.solid;
++      }
++    }
++    s_solid[testNow != 0 || kind != 0 ? 0 : 1].fetch_add(1, std::memory_order_relaxed);
++    const u32 vertexCount = it.nv, indexCount = it.ni;
++    auto [vbuf, vrange] = gfx::map_verts(size_t(vertexCount) * sizeof(VitaN2dVertex));
++    auto [ibuf, irange] = gfx::map_indices(size_t(indexCount) * 2);
++    // (its place and then the projection, by the very operations of vertices() and send(): the parts of a character lie on each
++    // other, some drawn from here and some from there, and with both in one matrix their depths differed in the last bit)
++    const auto& pr = ras.proj;
++    const u32 params = texAlpha ? 0x00FF0000u : 0u, testWord = __builtin_bswap32(testNow);
++    auto* out = reinterpret_cast<VitaN2dVertex*>(vbuf.data());
++    const float* w = reinterpret_cast<const float*>(it.data.data());
++#ifdef __ARM_NEON
++    const float32x4_t r0 = vld1q_f32(&pr.m0.m[0]), r1 = vld1q_f32(&pr.m1.m[0]), r2 = vld1q_f32(&pr.m2.m[0]), r3 = vld1q_f32(&pr.m3.m[0]);
++    const float32x4x2_t t0 = vtrnq_f32(r0, r1), t1 = vtrnq_f32(r2, r3);
++    const float32x4_t c0 = vcombine_f32(vget_low_f32(t0.val[0]), vget_low_f32(t1.val[0])), c1 = vcombine_f32(vget_low_f32(t0.val[1]), vget_low_f32(t1.val[1])),
++                      c2 = vcombine_f32(vget_high_f32(t0.val[0]), vget_high_f32(t1.val[0])), c3 = vcombine_f32(vget_high_f32(t0.val[1]), vget_high_f32(t1.val[1]));
++    const float* m = p.pos;
++    const float columns[4][4] = {{m[0], m[4], m[8], 0.f}, {m[1], m[5], m[9], 0.f}, {m[2], m[6], m[10], 0.f}, {m[3], m[7], m[11], 0.f}};
++    const float32x4_t p0 = vld1q_f32(columns[0]), p1 = vld1q_f32(columns[1]), p2 = vld1q_f32(columns[2]), p3 = vld1q_f32(columns[3]);
++#endif
++    for (u32 q = 0; q < vertexCount;) {
++      VitaN2dVertex tmp[16];
++      u32 k = 0;
++      for (; k < 16 && q < vertexCount; ++k, ++q, w += 9) {
++        auto& o = tmp[k];
++#ifdef __ARM_NEON
++        const float32x4_t l = vld1q_f32(w);
++        const float32x4_t v = vmlaq_lane_f32(vmlaq_lane_f32(vmlaq_lane_f32(p3, p0, vget_low_f32(l), 0), p1, vget_low_f32(l), 1), p2, vget_high_f32(l), 0);
++        vst1q_f32(&o.position[0], vmlaq_lane_f32(vmlaq_lane_f32(vmlaq_lane_f32(c3, c0, vget_low_f32(v), 0), c1, vget_low_f32(v), 1), c2, vget_high_f32(v), 0));
++#else
++        const float* m = p.pos;
++        const float x = m[0] * w[0] + m[1] * w[1] + m[2] * w[2] + m[3], y = m[4] * w[0] + m[5] * w[1] + m[6] * w[2] + m[7],
++                    z = m[8] * w[0] + m[9] * w[1] + m[10] * w[2] + m[11];
++        o.position[0] = pr.m0.m[0] * x + pr.m0.m[1] * y + pr.m0.m[2] * z + pr.m0.m[3];
++        o.position[1] = pr.m1.m[0] * x + pr.m1.m[1] * y + pr.m1.m[2] * z + pr.m1.m[3];
++        o.position[2] = pr.m2.m[0] * x + pr.m2.m[1] * y + pr.m2.m[2] * z + pr.m2.m[3];
++        o.position[3] = pr.m3.m[0] * x + pr.m3.m[1] * y + pr.m3.m[2] * z + pr.m3.m[3];
++#endif
++        o.uv[0] = it.noTex ? 0.f : w[3];
++        o.uv[1] = it.noTex ? 0.f : w[4];
++        const u32 tail[5] = {0xFFFFFFFFu, __builtin_bswap32(black[q]), __builtin_bswap32(white[q]), params, testWord};
++        std::memcpy(o.color, tail, sizeof tail);
++      }
++      std::memcpy(out, tmp, k * sizeof tmp[0]);
++      out += k;
++    }
++    const bool join = lastDraw != nullptr && lastDraw->native2dVertices != nullptr && lastDraw->native2dEpoch == epoch && (lastDraw->native2dKind & 28u) == 0 &&
++                      lastDraw->native2dRaster == u8(raster) && lastDraw->dstAlpha == ras.dstAlpha &&
++                      lastDraw->bindGroups.textureBindGroup == groups.textureBindGroup &&
++                      static_cast<const u8*>(lastDraw->native2dVertices) + lastDraw->vtxCount * sizeof(VitaN2dVertex) == vbuf.data() &&
++                      static_cast<const u8*>(lastDraw->native2dIndices) + lastDraw->indexCount * sizeof(u16) == ibuf.data() &&
++                      lastDraw->vtxCount + vertexCount <= 65536u;
++    const u32 base = join ? lastDraw->vtxCount : 0;
++    for (u32 q = 0; q < indexCount;) {
++      u16 t[96];
++      u32 k = 0;
++      for (; k < 96 && q < indexCount; ++k, ++q)
++        t[k] = u16(base + tris[q]);
++      std::memcpy(ibuf.data() + (q - k) * 2, t, k * 2);
++    }
++    if (join) {
++      lastDraw->vtxCount += vertexCount;
++      lastDraw->indexCount += indexCount;
++      lastDraw->native2dKind |= kind;
++    } else {
++      DrawData draw{};
++      draw.vertRange = vrange;
++      draw.idxRange = irange;
++      draw.vtxCount = vertexCount;
++      draw.indexCount = indexCount;
++      draw.instanceCount = 1;
++      draw.bindGroups = groups;
++      draw.dstAlpha = ras.dstAlpha;
++      draw.native2dVertices = vbuf.data();
++      draw.native2dIndices = ibuf.data();
++      draw.native2dEpoch = epoch;
++      draw.native2dRaster = u8(raster);
++      draw.native2dKind = kind;
++      gfx::push_draw_command(draw);
++      lastDraw = gfx::get_last_draw_command<DrawData>();
++    }
++  }
++  gs.loadedTextures[0] = before;
++  VITA_STATE_DIRTY();
++  s_fastModels.fetch_add(n, std::memory_order_relaxed);
++  kept::drawn.fetch_add(n, std::memory_order_relaxed);
++  return true;
++}
 +static void vita_model_part(const u8* at) {
 +  using namespace fastmodel;
 +  VITA_ZONE(VZ_IMMEDIATE);
@@ -2252,21 +2583,7 @@ index c4cbc68..49ab4eb 100644
 +    Place pl;
 +    std::memcpy(pl.pos, h.pos, sizeof pl.pos);
 +    // the normals' matrix: the cofactors (the inverse transposed but for a scale, and each normal is made one long)
-+    const float* m = h.pos;
-+    float* n = pl.nrm;
-+    n[0] = m[5] * m[10] - m[6] * m[9];
-+    n[1] = m[6] * m[8] - m[4] * m[10];
-+    n[2] = m[4] * m[9] - m[5] * m[8];
-+    n[3] = m[9] * m[2] - m[10] * m[1];
-+    n[4] = m[10] * m[0] - m[8] * m[2];
-+    n[5] = m[8] * m[1] - m[9] * m[0];
-+    n[6] = m[1] * m[6] - m[2] * m[5];
-+    n[7] = m[2] * m[4] - m[0] * m[6];
-+    n[8] = m[0] * m[5] - m[1] * m[4];
-+    const float det = m[0] * n[0] + m[1] * n[1] + m[2] * n[2];
-+    const float k = det != 0.f ? 1.f / det : 1.f;
-+    for (int i = 0; i < 9; ++i)
-+      n[i] *= k;
++    normals_matrix(h.pos, pl.nrm);
 +    pl.noTex = gs.numTexGens == 0 || (h.flags & 5u) == 0;
 +    pl.hasTex = !pl.noTex && (h.flags & 2u) != 0;
 +    if (pl.hasTex)
@@ -2280,7 +2597,7 @@ index c4cbc68..49ab4eb 100644
 +      const u8* ps = at + sizeof h + sizeof t;
 +      const u8* ns = ps + size_t(t.positions) * 12;
 +      u32* o = words;
-+      if (c.lit)
++      if (c.lit || (h.flags & 16u))
 +        for (u32 k = 0; k < h.nv; ++k, o += 9) {
 +          std::memcpy(o, ps + size_t(from[k * 2]) * 12, 12);
 +          std::memcpy(o + 3, uvc + k * 3, 12);
@@ -2294,6 +2611,8 @@ index c4cbc68..49ab4eb 100644
 +    }
 +    vertices(words, h.nv, pl);
 +    ok = send(h.nv, tris, h.ni);
++    if (ok && (h.flags & 16u) && !(h.flags & 4u) && h.nv <= 512)
++      kept::put(h.keep, words, h.nv, tris, h.ni, pl, (h.flags & 1u) != 0);
 +  }
 +  gs.loadedTextures[0] = before;
 +  VITA_STATE_DIRTY();
@@ -2609,7 +2928,7 @@ index c4cbc68..49ab4eb 100644
        vita_native_depth_filter(quads, 20 + (hasColor ? 4 : 0) + (hasMtx ? 4 : 0) + (hasNrm ? 12 : 0), hasMtx)) // 04.05
      return true;
    bool lit = false;
-@@ -8300,7 +9498,7 @@ static bool vita_native_immediate(const u8* quads, u32 nq, u32 flags, u32& why)
+@@ -8300,7 +9786,7 @@ static bool vita_native_immediate(const u8* quads, u32 nq, u32 flags, u32& why)
        }
        float vc[4] = {1.f, 1.f, 1.f, 1.f};
        if (hasColor) {
@@ -2618,7 +2937,7 @@ index c4cbc68..49ab4eb 100644
          vc[0] = float(c >> 24) / 255.f;
          vc[1] = float((c >> 16) & 255) / 255.f;
          vc[2] = float((c >> 8) & 255) / 255.f;
-@@ -8313,17 +9511,17 @@ static bool vita_native_immediate(const u8* quads, u32 nq, u32 flags, u32& why)
+@@ -8313,17 +9799,17 @@ static bool vita_native_immediate(const u8* quads, u32 nq, u32 flags, u32& why)
        }
        const PnMtx* pm = &cur;
        if (hasMtx) {
@@ -2639,7 +2958,7 @@ index c4cbc68..49ab4eb 100644
          const auto& n = pm->nrm;
          nrm[0] = n.m0.m[0] * nx + n.m0.m[1] * ny + n.m0.m[2] * nz;
          nrm[1] = n.m1.m[0] * nx + n.m1.m[1] * ny + n.m1.m[2] * nz;
-@@ -8510,10 +9708,10 @@ static bool vita_native_immediate(const u8* quads, u32 nq, u32 flags, u32& why)
+@@ -8510,10 +9996,10 @@ static bool vita_native_immediate(const u8* quads, u32 nq, u32 flags, u32& why)
      u32* vw = allW + i * 4;
      for (int k = 0; k < 4; ++k) {
        const u8* v = quads + (i * 4 + k) * per;
@@ -2652,7 +2971,7 @@ index c4cbc68..49ab4eb 100644
          const auto& m = g_gxState.pnMtx[idx < MaxPnMtx ? idx : 0].pos;
          const float x2 = m.m0.m[0] * x + m.m0.m[1] * y + m.m0.m[2] * z + m.m0.m[3];
          const float y2 = m.m1.m[0] * x + m.m1.m[1] * y + m.m1.m[2] * z + m.m1.m[3];
-@@ -8525,7 +9723,7 @@ static bool vita_native_immediate(const u8* quads, u32 nq, u32 flags, u32& why)
+@@ -8525,7 +10011,7 @@ static bool vita_native_immediate(const u8* quads, u32 nq, u32 flags, u32& why)
        in.v[k].x = x;
        in.v[k].y = y;
        in.v[k].z = z;

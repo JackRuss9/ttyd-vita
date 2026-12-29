@@ -259,7 +259,30 @@ Puerto a 60 estables, menús a 60, trucos (stylish, 999 star pieces) bien. gor_0
 - Salpicaduras (effWaterDamage, las cinco del barco): un dibujo por efecto, no uno por gota. `$TTYD_NO_DROPS`.
 - Medidas en PC, 38 salas (historia 405): lo que más pesa tras gor_01 es gor_03, gor_02, tou_01, usu_00, usu_01, tou_03, tou_02 y nok_01.
 
+## Prueba 18 en consola
+
+gor_01, mediana 50. Menús y puerto a 60. Subida de nivel, 20-33 (effConfettiDisp, 22-37 ms). Telón de batalla, unos 50.
+Los lomos de los libros del estudio pierden su capa algún fotograma suelto.
+
+## Cambios de la prueba 19
+
+- Confeti de la subida de nivel: un dibujo por cada 64 trozos, con el color en las esquinas (`$TTYD_NO_CONFETTI`). Los demás
+  efectos de Paper Mario 64 mandan sus esquinas por valor y se juntan (`$TTYD_NO_DIRECT_EFFECTS`).
+- Personajes (KEPT PARTS, animdrv.c y command_processor.cpp): en gor_01 son unas 280 partes de 7 esquinas de media, y el 96 %
+  tiene las mismas que el fotograma anterior. El renderizador las guarda y el juego manda número y matriz. Mismas operaciones y
+  en el mismo orden que el camino largo: con las dos matrices en una, las profundidades cambian en el último bit y las capas de
+  papel se pelean. 92 % de las partes en PC. `$TTYD_NO_KEPT_PARTS`.
+- Las partes por arrays de la prueba 18 no se usaban nunca (las formas dicen no tener normales): arreglado.
+- Libros: hipótesis, no reproducida. La capa y la base son coplanarias y pueden dibujarse por caminos distintos (malla unida o
+  matriz propia). Lo que va encima se acerca un 0,04 % por nivel (`$TTYD_NO_MAP_LIFT`).
+- Capturas de papel (tuberías, avión, barco): la caja se medía por píxeles en cada fotograma; se guarda por pose.
+  `$TTYD_NO_PAPER_KEEP`.
+- La pantalla que se rompe en tik_05 (1140 trozos) y las Estrellas Cristal (34 listas): juntas.
+- Sombras: quien está quieto reutiliza el suelo del fotograma anterior (se mira de nuevo cada 4).
+- Revisión de lo de PC: sin accesos a ficheros por fotograma en plaza, menú, estudio y batalla; quitados los ganchos de extras
+  de Paper Cut y las lecturas de variables de entorno repetidas.
+- Truco `always_bingo`. Registro: qué hacían los fotogramas que tardan más de 17,8 ms ("late frames").
+
 ## Siguiente
-- effStarStoneDisp_1/2 y effConfettiDisp en un mensaje por malla.
 1. Ver en consola lo que gana la prueba 15; después, lo que quede de `marioStDisp` y `animPoseDrawMtx`.
 2. Estados guardados, imágenes de LiveArea, programas USA y JPN.

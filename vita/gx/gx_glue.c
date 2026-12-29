@@ -24,7 +24,11 @@ static int sCopyAsked;
 static void* sCopyDest;
 static GXBool sCopyClear;
 void portGXCopyDisp(void* dest, GXBool clear) {
-    if (getenv("TTYD_COPY_AT_END") != NULL) { /* tests on a PC: as the game does it */
+    static int atEnd = -1;
+    if (atEnd < 0) {
+        atEnd = getenv("TTYD_COPY_AT_END") != NULL;
+    }
+    if (atEnd) { /* tests on a PC: as the game does it */
         GXCopyDisp(dest, clear);
         return;
     }
