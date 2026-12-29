@@ -580,6 +580,20 @@ index d03bc0f4..547af2ea 100644
      if (a > b) { /* mirrored: the copy is too */
          t = a;
          a = b;
+diff --git a/port/src/common/char_pack_pc.c b/port/src/common/char_pack_pc.c
+index c49332fd..a1604aed 100644
+--- a/port/src/common/char_pack_pc.c
++++ b/port/src/common/char_pack_pc.c
+@@ -1623,6 +1623,9 @@ static void choicePath(char* out, size_t size) {
+ }
+ 
+ int portCharPackChosen(void) {
++    if (sChosen == -2 && !sInited) {
++        return -1; /* (before the packs are read, and where they never are, a Vita: the choice's file was tried at each text) */
++    }
+     if (sChosen == -2) {
+         char path[1100], id[80] = "";
+         FILE* f;
 diff --git a/port/src/common/coop_camera_pc.c b/port/src/common/coop_camera_pc.c
 index 4bd126ae..4b0dd110 100644
 --- a/port/src/common/coop_camera_pc.c
@@ -2440,6 +2454,66 @@ index db67a3bf..4efa4d71 100644
      time = evtGetValue(event, args[4]);
      wait = evtGetValue(event, args[5]);
      if (isFirstCall) {
+diff --git a/rels/gra/src/unit/unit_pansy.c b/rels/gra/src/unit/unit_pansy.c
+index a533d544..4ea3ff2f 100644
+--- a/rels/gra/src/unit/unit_pansy.c
++++ b/rels/gra/src/unit/unit_pansy.c
+@@ -25,7 +25,12 @@ static BattleDataEntry data_table[2];
+ static EvtWord init_event[21];
+ static EvtWord damage_event[10];
+ static EvtWord song_event[300];
++#ifdef TTYD_GX_AURORA
++USER_FUNC(btlevtcmd_vita_no_escape); /* battle_event_default.c */
++static EvtWord escape_event[96 + 8];
++#else
+ static EvtWord escape_event[96];
++#endif
+ static EvtWord wait_event[6];
+ 
+ /**
+@@ -382,6 +387,12 @@ EVT_END()
+  * then the unit is removed.
+  */
+ static EVT_BEGIN(escape_event)
++#ifdef TTYD_GX_AURORA
++    CALL(btlevtcmd_vita_no_escape, LW(0)) /* (the cheat: it stays, and its turn goes by) */
++    IF_INT_NOT_EQUAL(LW(0), 0)
++        RETURN
++    END_IF
++#endif
+     CALL(btlevtcmd_snd_se, BTL_UNIT_SELF, STRING("SFX_ENM_PANSY_ESCAPE1_1"), EVT_NULLPTR, 0, EVT_NULLPTR)
+     CALL(btlevtcmd_AnimeChangePose, BTL_UNIT_SELF, 1, STRING("PAN_E_1"))
+     CALL(btlevtcmd_SetRotate, BTL_UNIT_SELF, 0, 180, 0)
+diff --git a/rels/gra/src/unit/unit_twinkling_pansy.c b/rels/gra/src/unit/unit_twinkling_pansy.c
+index b0f73b84..8483ebd7 100644
+--- a/rels/gra/src/unit/unit_twinkling_pansy.c
++++ b/rels/gra/src/unit/unit_twinkling_pansy.c
+@@ -26,7 +26,12 @@ static EvtWord init_event[23];
+ static EvtWord twink_event[56];
+ static EvtWord damage_event[10];
+ static EvtWord song_event[300];
++#ifdef TTYD_GX_AURORA
++USER_FUNC(btlevtcmd_vita_no_escape); /* battle_event_default.c */
++static EvtWord escape_event[96 + 8];
++#else
+ static EvtWord escape_event[96];
++#endif
+ static EvtWord wait_event[6];
+ 
+ /**
+@@ -394,6 +399,12 @@ EVT_END()
+  * jumps and runs off to x = 300, then the unit is removed.
+  */
+ static EVT_BEGIN(escape_event)
++#ifdef TTYD_GX_AURORA
++    CALL(btlevtcmd_vita_no_escape, LW(0)) /* (the cheat: it stays, and its turn goes by) */
++    IF_INT_NOT_EQUAL(LW(0), 0)
++        RETURN
++    END_IF
++#endif
+     CALL(btlevtcmd_snd_se, BTL_UNIT_SELF, STRING("SFX_ENM_PANSY_ESCAPE1_1"), EVT_NULLPTR, 0, EVT_NULLPTR)
+     CALL(btlevtcmd_AnimeChangePose, BTL_UNIT_SELF, 1, STRING("PAN_E_1"))
+     CALL(btlevtcmd_SetRotate, BTL_UNIT_SELF, 0, 180, 0)
 diff --git a/rels/hei/src/hei_00.c b/rels/hei/src/hei_00.c
 index a43b8894..94513cfb 100644
 --- a/rels/hei/src/hei_00.c
@@ -2479,6 +2553,96 @@ index 454f14f0..c9f9d1fb 100644
  #endif
      phase = 6.2831855f * phase;
      for (i = 0; i < 64; i++) {
+diff --git a/rels/jon/src/unit/unit_badge_borodo.c b/rels/jon/src/unit/unit_badge_borodo.c
+index 33c69931..77ec5f39 100644
+--- a/rels/jon/src/unit/unit_badge_borodo.c
++++ b/rels/jon/src/unit/unit_badge_borodo.c
+@@ -41,7 +41,12 @@ static EvtWord damage_event[10];
+ static EvtWord attack_event[59];
+ static EvtWord _borodo_normal_attack[503];
+ static EvtWord _borodo_steal_attack[610];
++#ifdef TTYD_GX_AURORA
++USER_FUNC(btlevtcmd_vita_no_escape); /* battle_event_default.c */
++static EvtWord escape_event[115 + 8];
++#else
+ static EvtWord escape_event[115];
++#endif
+ static EvtWord wait_event[26];
+ 
+ /**
+@@ -765,6 +770,12 @@ EVT_END()
+  * then removes itself from the battle without giving a reward.
+  */
+ static EVT_BEGIN(escape_event)
++#ifdef TTYD_GX_AURORA
++    CALL(btlevtcmd_vita_no_escape, LW(0)) /* (the cheat: it stays, and its turn goes by) */
++    IF_INT_NOT_EQUAL(LW(0), 0)
++        RETURN
++    END_IF
++#endif
+     CALL(btlevtcmd_snd_se, BTL_UNIT_SELF, STRING("SFX_ENM_BORODO_WAIT1"), EVT_NULLPTR, 0, LW(15))
+     CALL(btlevtcmd_AnimeChangePose, BTL_UNIT_SELF, 1, STRING("R_3"))
+     CALL(btlevtcmd_SetRotate, BTL_UNIT_SELF, 0, 180, 0)
+diff --git a/rels/jon/src/unit/unit_borodo.c b/rels/jon/src/unit/unit_borodo.c
+index 83c5ac7a..f58e4ec8 100644
+--- a/rels/jon/src/unit/unit_borodo.c
++++ b/rels/jon/src/unit/unit_borodo.c
+@@ -41,7 +41,12 @@ static EvtWord damage_event[10];
+ static EvtWord attack_event[59];
+ static EvtWord _borodo_normal_attack[503];
+ static EvtWord _borodo_steal_attack[610];
++#ifdef TTYD_GX_AURORA
++USER_FUNC(btlevtcmd_vita_no_escape); /* battle_event_default.c */
++static EvtWord escape_event[115 + 8];
++#else
+ static EvtWord escape_event[115];
++#endif
+ static EvtWord wait_event[26];
+ 
+ /**
+@@ -762,6 +767,12 @@ EVT_END()
+  * then removes itself from the battle without giving a reward.
+  */
+ static EVT_BEGIN(escape_event)
++#ifdef TTYD_GX_AURORA
++    CALL(btlevtcmd_vita_no_escape, LW(0)) /* (the cheat: it stays, and its turn goes by) */
++    IF_INT_NOT_EQUAL(LW(0), 0)
++        RETURN
++    END_IF
++#endif
+     CALL(btlevtcmd_snd_se, BTL_UNIT_SELF, STRING("SFX_ENM_BORODO_WAIT1"), EVT_NULLPTR, 0, LW(15))
+     CALL(btlevtcmd_AnimeChangePose, BTL_UNIT_SELF, 1, STRING("R_3"))
+     CALL(btlevtcmd_SetRotate, BTL_UNIT_SELF, 0, 180, 0)
+diff --git a/rels/jon/src/unit/unit_twinkling_pansy.c b/rels/jon/src/unit/unit_twinkling_pansy.c
+index c6cbc1c4..ae3d2d89 100644
+--- a/rels/jon/src/unit/unit_twinkling_pansy.c
++++ b/rels/jon/src/unit/unit_twinkling_pansy.c
+@@ -26,7 +26,12 @@ static EvtWord init_event[23];
+ static EvtWord twink_event[56];
+ static EvtWord damage_event[10];
+ static EvtWord song_event[300];
++#ifdef TTYD_GX_AURORA
++USER_FUNC(btlevtcmd_vita_no_escape); /* battle_event_default.c */
++static EvtWord escape_event[96 + 8];
++#else
+ static EvtWord escape_event[96];
++#endif
+ static EvtWord wait_event[6];
+ 
+ /**
+@@ -411,6 +416,12 @@ EVT_END()
+  * hops and dashes off the right side of the stage at speed 9 with the escape sounds, then is removed (KillUnit).
+  */
+ static EVT_BEGIN(escape_event)
++#ifdef TTYD_GX_AURORA
++    CALL(btlevtcmd_vita_no_escape, LW(0)) /* (the cheat: it stays, and its turn goes by) */
++    IF_INT_NOT_EQUAL(LW(0), 0)
++        RETURN
++    END_IF
++#endif
+     CALL(btlevtcmd_snd_se, BTL_UNIT_SELF, STRING("SFX_ENM_PANSY_ESCAPE1_1"), EVT_NULLPTR, 0, EVT_NULLPTR)
+     CALL(btlevtcmd_AnimeChangePose, BTL_UNIT_SELF, 1, STRING("PAN_E_1"))
+     CALL(btlevtcmd_SetRotate, BTL_UNIT_SELF, 0, 180, 0)
 diff --git a/rels/mri/src/driver/punidrv.c b/rels/mri/src/driver/punidrv.c
 index 4e022af1..5ad5b6b3 100644
 --- a/rels/mri/src/driver/punidrv.c
@@ -2548,6 +2712,66 @@ index 7f469256..82918e64 100644
  #ifdef TARGET_PC
      if (!wp->buf) {
          wp->ready = 0; /* PC port: smartAlloc returns NULL when the heap has no room: the monitor shows its own screen until the next frame's */
+diff --git a/rels/tou2/src/unit/unit_borodo.c b/rels/tou2/src/unit/unit_borodo.c
+index 81b9d97f..35c00fe4 100644
+--- a/rels/tou2/src/unit/unit_borodo.c
++++ b/rels/tou2/src/unit/unit_borodo.c
+@@ -41,7 +41,12 @@ static EvtWord damage_event[10];
+ static EvtWord attack_event[59];
+ static EvtWord _borodo_normal_attack[503];
+ static EvtWord _borodo_steal_attack[610];
++#ifdef TTYD_GX_AURORA
++USER_FUNC(btlevtcmd_vita_no_escape); /* battle_event_default.c */
++static EvtWord escape_event[115 + 8];
++#else
+ static EvtWord escape_event[115];
++#endif
+ static EvtWord wait_event[26];
+ 
+ /**
+@@ -768,6 +773,12 @@ EVT_END()
+  * and removes itself from the battle (KillUnit).
+  */
+ static EVT_BEGIN(escape_event)
++#ifdef TTYD_GX_AURORA
++    CALL(btlevtcmd_vita_no_escape, LW(0)) /* (the cheat: it stays, and its turn goes by) */
++    IF_INT_NOT_EQUAL(LW(0), 0)
++        RETURN
++    END_IF
++#endif
+     CALL(btlevtcmd_snd_se, BTL_UNIT_SELF, STRING("SFX_ENM_BORODO_WAIT1"), EVT_NULLPTR, 0, LW(15))
+     CALL(btlevtcmd_AnimeChangePose, BTL_UNIT_SELF, 1, STRING("R_3"))
+     CALL(btlevtcmd_SetRotate, BTL_UNIT_SELF, 0, 180, 0)
+diff --git a/rels/tou2/src/unit/unit_borodo_king.c b/rels/tou2/src/unit/unit_borodo_king.c
+index c87eba08..1bf5ec84 100644
+--- a/rels/tou2/src/unit/unit_borodo_king.c
++++ b/rels/tou2/src/unit/unit_borodo_king.c
+@@ -41,7 +41,12 @@ static EvtWord damage_event[10];
+ static EvtWord attack_event[59];
+ static EvtWord _borodo_normal_attack[503];
+ static EvtWord _borodo_steal_attack[610];
++#ifdef TTYD_GX_AURORA
++USER_FUNC(btlevtcmd_vita_no_escape); /* battle_event_default.c */
++static EvtWord escape_event[115 + 8];
++#else
+ static EvtWord escape_event[115];
++#endif
+ static EvtWord wait_event[26];
+ 
+ /**
+@@ -768,6 +773,12 @@ EVT_END()
+  * and removes itself from the battle (KillUnit).
+  */
+ static EVT_BEGIN(escape_event)
++#ifdef TTYD_GX_AURORA
++    CALL(btlevtcmd_vita_no_escape, LW(0)) /* (the cheat: it stays, and its turn goes by) */
++    IF_INT_NOT_EQUAL(LW(0), 0)
++        RETURN
++    END_IF
++#endif
+     CALL(btlevtcmd_snd_se, BTL_UNIT_SELF, STRING("SFX_ENM_BORODO_WAIT1"), EVT_NULLPTR, 0, LW(15))
+     CALL(btlevtcmd_AnimeChangePose, BTL_UNIT_SELF, 1, STRING("R_3"))
+     CALL(btlevtcmd_SetRotate, BTL_UNIT_SELF, 0, 180, 0)
 diff --git a/rels/tou2/src/unit/unit_piders.c b/rels/tou2/src/unit/unit_piders.c
 index fc80ada1..285a647a 100644
 --- a/rels/tou2/src/unit/unit_piders.c
@@ -2570,6 +2794,156 @@ index fc80ada1..285a647a 100644
      GXEnd();
  #endif
  }
+diff --git a/rels/tst/src/unit/unit_badge_borodo.c b/rels/tst/src/unit/unit_badge_borodo.c
+index 29c2f7cd..1e819957 100644
+--- a/rels/tst/src/unit/unit_badge_borodo.c
++++ b/rels/tst/src/unit/unit_badge_borodo.c
+@@ -42,7 +42,12 @@ static EvtWord damage_event[10];
+ static EvtWord attack_event[59];
+ static EvtWord _borodo_normal_attack[503];
+ static EvtWord _borodo_steal_attack[610];
++#ifdef TTYD_GX_AURORA
++USER_FUNC(btlevtcmd_vita_no_escape); /* battle_event_default.c */
++static EvtWord escape_event[115 + 8];
++#else
+ static EvtWord escape_event[115];
++#endif
+ static EvtWord wait_event[26];
+ 
+ /** Unit data of the Badge Bandit (tst's earlier copy): stats, sounds, attributes, part, scripts. */
+@@ -651,6 +656,12 @@ EVT_END()
+  * then removes itself from the battle (KillUnit), taking the item with it.
+  */
+ static EVT_BEGIN(escape_event)
++#ifdef TTYD_GX_AURORA
++    CALL(btlevtcmd_vita_no_escape, LW(0)) /* (the cheat: it stays, and its turn goes by) */
++    IF_INT_NOT_EQUAL(LW(0), 0)
++        RETURN
++    END_IF
++#endif
+     CALL(btlevtcmd_snd_se, BTL_UNIT_SELF, STRING("SFX_ENM_BORODO_WAIT1"), EVT_NULLPTR, 0, LW(15))
+     CALL(btlevtcmd_AnimeChangePose, BTL_UNIT_SELF, 1, STRING("R_3"))
+     CALL(btlevtcmd_SetRotate, BTL_UNIT_SELF, 0, 180, 0)
+diff --git a/rels/tst/src/unit/unit_borodo.c b/rels/tst/src/unit/unit_borodo.c
+index 328dc687..3efa95c5 100644
+--- a/rels/tst/src/unit/unit_borodo.c
++++ b/rels/tst/src/unit/unit_borodo.c
+@@ -42,7 +42,12 @@ static EvtWord damage_event[10];
+ static EvtWord attack_event[59];
+ static EvtWord _borodo_normal_attack[503];
+ static EvtWord _borodo_steal_attack[610];
++#ifdef TTYD_GX_AURORA
++USER_FUNC(btlevtcmd_vita_no_escape); /* battle_event_default.c */
++static EvtWord escape_event[115 + 8];
++#else
+ static EvtWord escape_event[115];
++#endif
+ static EvtWord wait_event[26];
+ 
+ /**
+@@ -661,6 +666,12 @@ EVT_END()
+  * then removes itself from the battle (KillUnit), taking the item with it.
+  */
+ static EVT_BEGIN(escape_event)
++#ifdef TTYD_GX_AURORA
++    CALL(btlevtcmd_vita_no_escape, LW(0)) /* (the cheat: it stays, and its turn goes by) */
++    IF_INT_NOT_EQUAL(LW(0), 0)
++        RETURN
++    END_IF
++#endif
+     CALL(btlevtcmd_snd_se, BTL_UNIT_SELF, STRING("SFX_ENM_BORODO_WAIT1"), EVT_NULLPTR, 0, LW(15))
+     CALL(btlevtcmd_AnimeChangePose, BTL_UNIT_SELF, 1, STRING("R_3"))
+     CALL(btlevtcmd_SetRotate, BTL_UNIT_SELF, 0, 180, 0)
+diff --git a/rels/tst/src/unit/unit_borodo_king.c b/rels/tst/src/unit/unit_borodo_king.c
+index fd41cef9..a4d86318 100644
+--- a/rels/tst/src/unit/unit_borodo_king.c
++++ b/rels/tst/src/unit/unit_borodo_king.c
+@@ -42,7 +42,12 @@ static EvtWord damage_event[10];
+ static EvtWord attack_event[59];
+ static EvtWord _borodo_normal_attack[503];
+ static EvtWord _borodo_steal_attack[610];
++#ifdef TTYD_GX_AURORA
++USER_FUNC(btlevtcmd_vita_no_escape); /* battle_event_default.c */
++static EvtWord escape_event[115 + 8];
++#else
+ static EvtWord escape_event[115];
++#endif
+ static EvtWord wait_event[26];
+ 
+ /**
+@@ -664,6 +669,12 @@ EVT_END()
+  * then removes itself from the battle (KillUnit), taking the item with it.
+  */
+ static EVT_BEGIN(escape_event)
++#ifdef TTYD_GX_AURORA
++    CALL(btlevtcmd_vita_no_escape, LW(0)) /* (the cheat: it stays, and its turn goes by) */
++    IF_INT_NOT_EQUAL(LW(0), 0)
++        RETURN
++    END_IF
++#endif
+     CALL(btlevtcmd_snd_se, BTL_UNIT_SELF, STRING("SFX_ENM_BORODO_WAIT1"), EVT_NULLPTR, 0, LW(15))
+     CALL(btlevtcmd_AnimeChangePose, BTL_UNIT_SELF, 1, STRING("R_3"))
+     CALL(btlevtcmd_SetRotate, BTL_UNIT_SELF, 0, 180, 0)
+diff --git a/rels/tst/src/unit/unit_pansy.c b/rels/tst/src/unit/unit_pansy.c
+index 8e4959c0..e778805f 100644
+--- a/rels/tst/src/unit/unit_pansy.c
++++ b/rels/tst/src/unit/unit_pansy.c
+@@ -28,7 +28,12 @@ static EvtWord song_event[298];
+ #else
+ static EvtWord song_event[300];
+ #endif
++#ifdef TTYD_GX_AURORA
++USER_FUNC(btlevtcmd_vita_no_escape); /* battle_event_default.c */
++static EvtWord escape_event[96 + 8];
++#else
+ static EvtWord escape_event[96];
++#endif
+ static EvtWord wait_event[6];
+ 
+ /**
+@@ -399,6 +404,12 @@ EVT_END()
+  * with a blur trail, then removes the unit from the battle without rewards (KillUnit mode 0).
+  */
+ static EVT_BEGIN(escape_event)
++#ifdef TTYD_GX_AURORA
++    CALL(btlevtcmd_vita_no_escape, LW(0)) /* (the cheat: it stays, and its turn goes by) */
++    IF_INT_NOT_EQUAL(LW(0), 0)
++        RETURN
++    END_IF
++#endif
+     CALL(btlevtcmd_snd_se, BTL_UNIT_SELF, STRING("SFX_ENM_PANSY_ESCAPE1_1"), EVT_NULLPTR, 0, EVT_NULLPTR)
+     CALL(btlevtcmd_AnimeChangePose, BTL_UNIT_SELF, 1, STRING("PAN_E_1"))
+     CALL(btlevtcmd_SetRotate, BTL_UNIT_SELF, 0, 180, 0)
+diff --git a/rels/tst/src/unit/unit_twinkling_pansy.c b/rels/tst/src/unit/unit_twinkling_pansy.c
+index bda738a6..196d5840 100644
+--- a/rels/tst/src/unit/unit_twinkling_pansy.c
++++ b/rels/tst/src/unit/unit_twinkling_pansy.c
+@@ -29,7 +29,12 @@ static EvtWord song_event[298];
+ #else
+ static EvtWord song_event[300];
+ #endif
++#ifdef TTYD_GX_AURORA
++USER_FUNC(btlevtcmd_vita_no_escape); /* battle_event_default.c */
++static EvtWord escape_event[96 + 8];
++#else
+ static EvtWord escape_event[96];
++#endif
+ static EvtWord wait_event[6];
+ 
+ /**
+@@ -414,6 +419,12 @@ EVT_END()
+  * hops and dashes off the right edge with an afterimage blur, then is removed (btlevtcmd_KillUnit).
+  */
+ static EVT_BEGIN(escape_event)
++#ifdef TTYD_GX_AURORA
++    CALL(btlevtcmd_vita_no_escape, LW(0)) /* (the cheat: it stays, and its turn goes by) */
++    IF_INT_NOT_EQUAL(LW(0), 0)
++        RETURN
++    END_IF
++#endif
+     CALL(btlevtcmd_snd_se, BTL_UNIT_SELF, STRING("SFX_ENM_PANSY_ESCAPE1_1"), EVT_NULLPTR, 0, EVT_NULLPTR)
+     CALL(btlevtcmd_AnimeChangePose, BTL_UNIT_SELF, 1, STRING("PAN_E_1"))
+     CALL(btlevtcmd_SetRotate, BTL_UNIT_SELF, 0, 180, 0)
 diff --git a/src/battle/battle_ac.c b/src/battle/battle_ac.c
 index 5536f1a6..3b0c8e81 100644
 --- a/src/battle/battle_ac.c
@@ -2597,6 +2971,36 @@ index 5536f1a6..3b0c8e81 100644
              done = 1;
              wp->actionCommands.defenseResult = 5;
          } else {
+diff --git a/src/battle/battle_acrobat.c b/src/battle/battle_acrobat.c
+index 74fe7e7e..b055aa67 100644
+--- a/src/battle/battle_acrobat.c
++++ b/src/battle/battle_acrobat.c
+@@ -18,6 +18,10 @@
+ #include "port/hooks/src_battle_battle_acrobat.h"
+ #endif
+ 
++#ifdef TTYD_GX_AURORA
++extern int gVitaAutoStylish;
++#endif
++
+ // local prototypes
+ static void _accrobat_timing_icon_disp(CameraId camId, void* param);
+ 
+@@ -93,6 +97,14 @@ s32 PORT_HOOKABLE(BattleAcrobatMain)(BattleWork* work) {
+         work->stylishCurFrame <= work->stylishWindowEnd) {
+         doSimplified = TRUE; // tests (TTYD_STYLISH_AUTO): pressed in the window, as Auto Command would
+     }
++#ifdef TTYD_GX_AURORA
++    if (gVitaAutoStylish) { /* the cheats menu (vita_menu.c): pressed in the window, and none too early or too late */
++        if (work->stylishCurFrame <= work->stylishWindowStart) {
++            return EVT_RETURN_BLOCK;
++        }
++        doSimplified = TRUE;
++    }
++#endif
+ #endif
+     if (work->stylishCurFrame <= 1 && work->stylishEarlyFrames > 0) {
+         for (i = 0; i < work->stylishEarlyFrames; ++i) {
 diff --git a/src/battle/battle_audience.c b/src/battle/battle_audience.c
 index bf2895ae..ac0fba16 100644
 --- a/src/battle/battle_audience.c
@@ -2610,6 +3014,65 @@ index bf2895ae..ac0fba16 100644
  #define AUD_POS(x, y, z)            \
      do {                            \
          f32 _x = (x);               \
+diff --git a/src/battle/battle_event_default.c b/src/battle/battle_event_default.c
+index 0ac30841..96c1a6ed 100644
+--- a/src/battle/battle_event_default.c
++++ b/src/battle/battle_event_default.c
+@@ -39,6 +39,21 @@ static USER_FUNC(_backfire);
+ static USER_FUNC(_btl_escape_reset_move_color_lv_player_unit_all);
+ static USER_FUNC(_check_pose_stay);
+ static USER_FUNC(_get_escape_rate);
++#ifdef TTYD_GX_AURORA
++#ifdef __vita__
++extern int gVitaAlwaysEscape, gVitaNoEnemyEscape;
++#else
++#include <stdlib.h>
++int gVitaAlwaysEscape, gVitaNoEnemyEscape, gVitaAutoStylish; /* (tests on a PC) */
++__attribute__((constructor)) static void vitaCheatsTest(void) {
++    gVitaAlwaysEscape = getenv("TTYD_ALWAYS_ESCAPE") != NULL;
++    gVitaNoEnemyEscape = getenv("TTYD_NO_ENEMY_ESCAPE") != NULL;
++    gVitaAutoStylish = getenv("TTYD_AUTO_STYLISH") != NULL;
++}
++#endif
++USER_FUNC(btlevtcmd_vita_always_escape);
++USER_FUNC(btlevtcmd_vita_no_escape);
++#endif
+ static USER_FUNC(_get_flower_suitoru_point);
+ static USER_FUNC(_get_heart_suitoru_point);
+ static USER_FUNC(_set_escape_ac_hlp_msg);
+@@ -829,6 +844,9 @@ EVT_BEGIN(btldefaultevt_Escape)
+     CALL(btlevtcmd_GetPos, BTL_UNIT_SELF, LW(0), LW(1), LW(2))
+     CALL(btlevtcmd_JumpPosition, BTL_UNIT_SELF, LW(0), LW(1), LW(2), 16, -1)
+     CALL(btlevtcmd_GetResultAC, LW(6))
++#ifdef TTYD_GX_AURORA
++    CALL(btlevtcmd_vita_always_escape, LW(6)) /* the cheats menu (vita_menu.c) */
++#endif
+     // The escape failed: the partner and Mario dash a few steps, trip and fall, and the audience reacts.
+     IF_BITS_CLEAR(LW(6), 2)
+         CALL(evt_snd_sfxoff, LW(15))
+@@ -1152,6 +1170,22 @@ static USER_FUNC(_set_escape_ac_hlp_msg) {
+     return EVT_RETURN_DONE;
+ }
+ 
++#ifdef TTYD_GX_AURORA
++/** The cheats of the Vita's menu: args[0], the Run Away command's result, made a success. */
++USER_FUNC(btlevtcmd_vita_always_escape) {
++    if (gVitaAlwaysEscape) {
++        evtSetValue(event, event->args[0], evtGetValue(event, event->args[0]) | 2);
++    }
++    return EVT_RETURN_DONE;
++}
++
++/** ...and args[0] = 1 while an enemy may not leave the battle (the Dayzees and the Bandits do). */
++USER_FUNC(btlevtcmd_vita_no_escape) {
++    evtSetValue(event, event->args[0], gVitaNoEnemyEscape != 0);
++    return EVT_RETURN_DONE;
++}
++#endif
++
+ /** Script: returns in args[0] the enemy group's run rate, which sets the escape gauge. */
+ static USER_FUNC(_get_escape_rate) {
+     BattleWork* wp = _battleWorkPointer;
 diff --git a/src/driver/animdrv.c b/src/driver/animdrv.c
 index 9b1210f3..1d139ad8 100644
 --- a/src/driver/animdrv.c
@@ -4632,7 +5095,7 @@ index 7937ac3c..462ebff7 100644
  					 * pixels); the kept capture samples the same texture */
  					GXAliasCopyTex(buf->address, sh->data->address);
 diff --git a/src/driver/mapdrv.c b/src/driver/mapdrv.c
-index 8171e3b4..3e32ea6c 100644
+index 8171e3b4..1a56c969 100644
 --- a/src/driver/mapdrv.c
 +++ b/src/driver/mapdrv.c
 @@ -1,6 +1,9 @@
@@ -4664,15 +5127,25 @@ index 8171e3b4..3e32ea6c 100644
  #endif
  
  static void mapBuildTexture(MapObject* obj, TEXPalette* texture, void* table);
-@@ -133,6 +148,7 @@ void mapGetBoundingBox(Vec* min, Vec* max);
+@@ -133,6 +148,17 @@ void mapGetBoundingBox(Vec* min, Vec* max);
  static void mapGetJointsSub(MapFileJoint* joint, s32* numJoints);
  static void mapObjGetPosSub(MapObject* obj, Vec* sum, s32* count, BOOL doNext);
  static void mapReCalcMatrix(MapObject* obj, Mtx mtx, BOOL force);
 +static BOOL sMtxDirty = TRUE; /* a part with MAPOBJ_FLAG_MTX_DIRTY since mapDisp last looked at them all */
++/* the parts that moved, while they are few: only what hangs from them is looked at (mapDisp), not the whole tree */
++static struct MapObject* sMoved[32];
++static s32 sMovedCount;
++static void mtxMoved(struct MapObject* obj) {
++    if (sMovedCount < 32) {
++        sMoved[sMovedCount++] = obj;
++    } else {
++        sMtxDirty = TRUE;
++    }
++}
  MapFileJoint* mapSearchDmdJoint(MapFileJoint* joint, const char* name);
  static MapFileJoint* mapSearchDmdJointSub(MapFileJoint* joint, const char* name);
  static MapFileJoint* mapSearchDmdJointSub2(MapFileJoint* joint, const char* name, const char* prefix);
-@@ -446,6 +462,7 @@ static MapObject* _mapEnt(MapFileJoint* joint, MapObject* parent, Mtx mtx, s32 i
+@@ -446,6 +472,7 @@ static MapObject* _mapEnt(MapFileJoint* joint, MapObject* parent, Mtx mtx, s32 i
      PSMTXConcat(trans, scale, obj->localMtx);
      PSMTXConcat(mtx, obj->localMtx, obj->modelWorldMtx);
      PSMTXIdentity(obj->transformMtx);
@@ -4680,7 +5153,7 @@ index 8171e3b4..3e32ea6c 100644
      obj->flags |= MAPOBJ_FLAG_MTX_DIRTY;
      obj->cameraId = 4;
      obj->offscreenId = -1;
-@@ -586,6 +603,9 @@ static MapObject* mapEntry(MapFileJoint* joint, Mtx mtx, s32 index) {
+@@ -586,6 +613,9 @@ static MapObject* mapEntry(MapFileJoint* joint, Mtx mtx, s32 index) {
      u32 size;
  
      wp->entries[index].numJoints = mapGetJoints(joint);
@@ -4690,7 +5163,7 @@ index 8171e3b4..3e32ea6c 100644
      size = (((wp->entries[index].numJoints * sizeof(MapObject)) + 32) - 1) & ~(32 - 1);
      wp->entries[index].objects = _mapAlloc(size);
      memset(wp->entries[index].objects, 0, size);
-@@ -1041,6 +1061,15 @@ found:
+@@ -1041,6 +1071,15 @@ found:
   * the joint tree as map and hit objects (scaled x10), the map's lights and fog, the camera road (field only),
   * textures, bounding box corners, animation table and display lists.
   */
@@ -4706,7 +5179,7 @@ index 8171e3b4..3e32ea6c 100644
  static void _mapLoad(MapWork* wp, BOOL group, const char* map) {
      MapFileInfo* info;
      u32 datSize, k;
-@@ -1109,6 +1138,10 @@ static void _mapLoad(MapWork* wp, BOOL group, const char* map) {
+@@ -1109,6 +1148,10 @@ static void _mapLoad(MapWork* wp, BOOL group, const char* map) {
      wp->entries[group].fogTable = portMapChunk(wp->entries[group].pcMap, "fog_table");
      wp->entries[group].materialNameTable = portMapChunk(wp->entries[group].pcMap, "material_name_table");
      wp->entries[group].vcdTable = portMapChunk(wp->entries[group].pcMap, "vcd_table");
@@ -4717,7 +5190,7 @@ index 8171e3b4..3e32ea6c 100644
      portMapRegisterVtxArrays(wp->entries[group].vcdTable, wp->entries[group].dat, wp->entries[group].datSize);
      if (info == NULL) {
          OSPanic(__FILE__, __LINE__, "map %s: bad map file (no information chunk)", map);
-@@ -1131,6 +1164,9 @@ static void _mapLoad(MapWork* wp, BOOL group, const char* map) {
+@@ -1131,6 +1174,9 @@ static void _mapLoad(MapWork* wp, BOOL group, const char* map) {
          MapWork* w;
          if (strcmp(info->version, "ver1.02") == 0) {
              wp->entries[group].flags |= MAPENT_FLAG_VER_1_02;
@@ -4727,7 +5200,7 @@ index 8171e3b4..3e32ea6c 100644
          } else {
              wp->entries[group].flags &= 0x7FFF;
          }
-@@ -1275,6 +1311,10 @@ void mapUnLoad(void) {
+@@ -1275,6 +1321,10 @@ void mapUnLoad(void) {
  
  #if VERSION >= VERSION_JP
      sysWaitDrawSync();
@@ -4738,7 +5211,7 @@ index 8171e3b4..3e32ea6c 100644
  #endif
  #ifdef TARGET_PC
      portRemakeMapUnLoad(); /* Remake maps: no room drawn until the next mapLoad (the title loads none) */
-@@ -1460,6 +1500,10 @@ void bmapUnLoad(void) {
+@@ -1460,6 +1510,10 @@ void bmapUnLoad(void) {
  
  #if VERSION >= VERSION_JP
      sysWaitDrawSync();
@@ -4749,15 +5222,32 @@ index 8171e3b4..3e32ea6c 100644
  #endif
  #ifdef TARGET_PC
      portRemakeStageEnd(); /* Remake maps: the battle's stage goes, the field's room comes back */
-@@ -2169,6 +2213,7 @@ void mapMain(void) {
+@@ -1875,6 +1929,14 @@ static void mapReCalcMatrix(MapObject* obj, Mtx mtx, BOOL force) {
+ }
+ 
+ 
++/* mapReCalcMatrix for one part and what hangs from it */
++static void mapObjMoved(MapObject* obj, Mtx mtx) {
++    MapObject* const next = obj->next;
++    obj->next = NULL;
++    mapReCalcMatrix(obj, mtx, TRUE);
++    obj->next = next;
++}
++
+ /**
+  * Applies a material animation (texture scroll, scale, rotation) at the animation's current time to texture
+  * transform d->idx of the material, with the transform centre from the data.
+@@ -2169,6 +2231,9 @@ void mapMain(void) {
                          mapCalcAnimMatrix(o->animMtx, o->localMtx, anim, (MapAnimJoint*)jl->items[k]);
                          changed = TRUE;
                          o->flags |= MAPOBJ_FLAG_ANIM_MTX;
-+                        sMtxDirty = TRUE;
++                        if (!(o->flags & MAPOBJ_FLAG_MTX_DIRTY)) {
++                            mtxMoved(o);
++                        }
                          o->flags |= MAPOBJ_FLAG_MTX_DIRTY;
                      }
                  }
-@@ -2336,11 +2381,231 @@ static inline BOOL mapObjIsTranslucent(u32 flags, GXColor objColor, GXColor matC
+@@ -2336,11 +2401,233 @@ static inline BOOL mapObjIsTranslucent(u32 flags, GXColor objColor, GXColor matC
  /** Draws every packed display list of the mesh straight from the map file. */
  static inline void callPackedLists(MapFileMesh* mesh) {
      int j;
@@ -4798,6 +5288,8 @@ index 8171e3b4..3e32ea6c 100644
 +
 +/* the renderer's meshes go: nothing it keeps of them is good any more */
 +void mapRememberForget(void) {
++    sMovedCount = 0; /* (they may be another map's) */
++    sMtxDirty = TRUE;
 +    if (sRemembered != NULL && sRememberCount != 0) {
 +        memset(sRemembered, 0, REMEMBER_ITEMS * sizeof *sRemembered);
 +        sRememberCount = 0;
@@ -4989,7 +5481,7 @@ index 8171e3b4..3e32ea6c 100644
  /**
   * Draws one map object on camera cam: for objects drawn inside a group, sets the GX blend,
   * alpha test and z mode for its blend mode and (flag 0x8000) biases the depth projection by its index among its
-@@ -2422,6 +2687,140 @@ u8 portRemakeMapMinAlpha(const MapFileJoint* jt) {
+@@ -2422,6 +2709,140 @@ u8 portRemakeMapMinAlpha(const MapFileJoint* jt) {
      return jt != NULL ? remakeMinAlpha(jt) : 0xFF;
  }
  #endif
@@ -5130,7 +5622,7 @@ index 8171e3b4..3e32ea6c 100644
  static void _mapDispMapObj(CameraId cam, MapObject* obj) {
      CameraEntry* camera;
      CameraEntry* cur;
-@@ -2443,6 +2842,15 @@ static void _mapDispMapObj(CameraId cam, MapObject* obj) {
+@@ -2443,6 +2864,15 @@ static void _mapDispMapObj(CameraId cam, MapObject* obj) {
      int remakeUnmark;
      int remakeGc;
  #endif
@@ -5146,7 +5638,7 @@ index 8171e3b4..3e32ea6c 100644
  #ifdef TARGET_PC
      /* tests: the draws that follow named by the part's joint (the lighting log, port/gxlog.h) */
      PORT_GXLOG_NAME(obj->joints != NULL ? obj->joints->name : NULL);
-@@ -2541,6 +2949,11 @@ static void _mapDispMapObj(CameraId cam, MapObject* obj) {
+@@ -2541,6 +2971,11 @@ static void _mapDispMapObj(CameraId cam, MapObject* obj) {
  #endif
      camera = camGetPtr(cam);
      current_mp = obj;
@@ -5158,7 +5650,7 @@ index 8171e3b4..3e32ea6c 100644
      if (obj->flags & MAPOBJ_FLAG_IN_GROUP) {
          if (obj->flags & MAPOBJ_FLAG_DEPTH_BIAS) {
              n = 0;
-@@ -2678,9 +3091,24 @@ static void _mapDispMapObj(CameraId cam, MapObject* obj) {
+@@ -2678,9 +3113,24 @@ static void _mapDispMapObj(CameraId cam, MapObject* obj) {
                      portRemakeDeferredGcPart();
                  }
  #endif
@@ -5183,7 +5675,7 @@ index 8171e3b4..3e32ea6c 100644
              }
  
          } else {
-@@ -2752,10 +3180,10 @@ static void mapDispMapGrp(CameraId cam, MapObject* obj) {
+@@ -2752,10 +3202,10 @@ static void mapDispMapGrp(CameraId cam, MapObject* obj) {
  static void mapDispMapObj_off(CameraId cam, MapObject* obj) {
      u16 left, top, right, bottom;
  
@@ -5196,7 +5688,7 @@ index 8171e3b4..3e32ea6c 100644
      GXReadBoundingBox(&left, &top, &right, &bottom);
      offscreenAddBoundingBox(obj->offscreenId, left, top, right, bottom);
  }
-@@ -2764,10 +3192,10 @@ static void mapDispMapObj_off(CameraId cam, MapObject* obj) {
+@@ -2764,10 +3214,10 @@ static void mapDispMapObj_off(CameraId cam, MapObject* obj) {
  static void mapDispMapGrp_off(CameraId cam, MapObject* obj) {
      u16 left, top, right, bottom;
  
@@ -5209,7 +5701,7 @@ index 8171e3b4..3e32ea6c 100644
      GXReadBoundingBox(&left, &top, &right, &bottom);
      offscreenAddBoundingBox(obj->offscreenId, left, top, right, bottom);
  }
-@@ -2860,19 +3288,19 @@ static void _mapDispMapGrp_NoMaterial(CameraId cam, MapObject* obj) {
+@@ -2860,19 +3310,19 @@ static void _mapDispMapGrp_NoMaterial(CameraId cam, MapObject* obj) {
   * draws the object untextured and stores the screen rectangle the GPU reports in obj->screenRect.
   */
  static void mapDispMapObj_bbox(CameraId cam, MapObject* obj) {
@@ -5233,7 +5725,7 @@ index 8171e3b4..3e32ea6c 100644
      GXReadBoundingBox(&obj->screenRect[0], &obj->screenRect[1], &obj->screenRect[2], &obj->screenRect[3]);
  }
  
-@@ -2897,6 +3325,699 @@ static inline BOOL mapClipTest(Vec* v) {
+@@ -2897,6 +3347,699 @@ static inline BOOL mapClipTest(Vec* v) {
  /* PC widescreen: WIDE_X widens the horizontal limit to the 16:9 view's edge */
  #define MAP_CLIP_IN(v) ((v).z > -1.0f && (v).z < 0.0f && (v).x >= -WIDE_X(1.0f) && (v).x <= WIDE_X(1.0f) && (v).y >= -1.0f && (v).y <= 1.0f)
  
@@ -5933,7 +6425,7 @@ index 8171e3b4..3e32ea6c 100644
  /**
   * Per-frame map draw from mariost: recalculates the object matrices, skips hidden, empty,
   * group-member and fully transparent objects and those whose bounding box is out of view,
-@@ -2924,13 +4045,32 @@ void mapDisp(void) {
+@@ -2924,13 +4067,54 @@ void mapDisp(void) {
      }
  #endif
      entry = wp->entries;
@@ -5942,6 +6434,28 @@ index 8171e3b4..3e32ea6c 100644
 +        static const MapWork* last;
 +        sMtxDirty |= wp != last; /* (the room's or the battle's) */
 +        last = wp;
++        if (!sMtxDirty) {
++            for (j = 0; j < sMovedCount; j++) {
++                const MapObject* up;
++                obj = sMoved[j];
++                if (!(obj->flags & MAPOBJ_FLAG_MTX_DIRTY)) {
++                    continue; /* (done with one it hangs from) */
++                }
++                for (up = obj->parent; up != NULL && !(up->flags & MAPOBJ_FLAG_MTX_DIRTY); up = up->parent) {
++                }
++                if (up != NULL) { /* (that one first: the whole tree, this once) */
++                    sMtxDirty = TRUE;
++                    break;
++                }
++                if (obj->parent == NULL) {
++                    PSMTXScale(scale, 10.0f, 10.0f, 10.0f);
++                    mapObjMoved(obj, scale);
++                } else {
++                    mapObjMoved(obj, obj->parent->modelWorldMtx);
++                }
++            }
++        }
++        sMovedCount = 0;
 +    }
 +    for (i = 0; sMtxDirty && i < wp->entries[0].count; entry++, i++) { /* (none moved: nothing to do in the whole tree) */
 +#else
@@ -5966,7 +6480,7 @@ index 8171e3b4..3e32ea6c 100644
              if (obj->flags & MAPOBJ_FLAG_DISABLE)
                  continue;
              if ((obj->flags & MAPOBJ_FLAG_HIDE) && !(obj->flags & MAPOBJ_FLAG_OFFSCREEN))
-@@ -2951,10 +4091,20 @@ void mapDisp(void) {
+@@ -2951,10 +4135,20 @@ void mapDisp(void) {
                  continue;
              if (!(obj->flags & MAPOBJ_FLAG_NO_BLEND2) && (entry->flags & MAPENT_FLAG_BLEND2) && entry->blend2.a == 0)
                  continue;
@@ -5987,7 +6501,7 @@ index 8171e3b4..3e32ea6c 100644
                  // the eight bounding-box corners, unrolled: the first one inside the view skips to `vis`
                  v.x = joint->bboxMax.x;
                  v.y = joint->bboxMax.y;
-@@ -3014,6 +4164,7 @@ void mapDisp(void) {
+@@ -3014,6 +4208,7 @@ void mapDisp(void) {
                  PSMTX44MultVec(camera->projection, &v, &v);
                  if (MAP_CLIP_IN(v))
                      goto vis;
@@ -5995,7 +6509,7 @@ index 8171e3b4..3e32ea6c 100644
  #ifdef TARGET_PC
                  /* split screen: what the other players' view sees is drawn too (port/split_screen.h) */
                  if (portSplitScreenSeesBox(mtx, &joint->bboxMin, &joint->bboxMax))
-@@ -3063,7 +4214,7 @@ void mapDisp(void) {
+@@ -3063,7 +4258,7 @@ void mapDisp(void) {
  #ifdef TARGET_PC
      portRemakeMapDisp(); /* Remake maps: the remake room, when it stands in for this one */
  #endif
@@ -6004,7 +6518,7 @@ index 8171e3b4..3e32ea6c 100644
      portWideMapDrawn(); /* widescreen: the bars per camera angle (port/src/aurora/widescreen_aurora.c) */
  #endif
  }
-@@ -4148,7 +5299,11 @@ static void mapSetMaterial(MapObject* obj, void* material) {
+@@ -4148,7 +5343,11 @@ static void mapSetMaterial(MapObject* obj, void* material) {
      for (i = mat->samplerCount - 1; i >= 0; i--) {
          sampler = mat->samplers[i];
          wp = mapGetWork();
@@ -6016,7 +6530,7 @@ index 8171e3b4..3e32ea6c 100644
          desc = TEXGet(wp->entries[obj->groupIndex].tpl, k);
          if (desc->textureHeader->minLOD == desc->textureHeader->maxLOD) {
              mip = GX_FALSE;
-@@ -4159,6 +5314,9 @@ static void mapSetMaterial(MapObject* obj, void* material) {
+@@ -4159,6 +5358,9 @@ static void mapSetMaterial(MapObject* obj, void* material) {
                       (GXTexWrapMode)texwrap_tbl[sampler->wrapS], (GXTexWrapMode)texwrap_tbl[sampler->wrapT],
                       mip);
          GXInitTexObjLOD(&texObj, GX_LINEAR, GX_LINEAR, desc->textureHeader->minLOD, desc->textureHeader->maxLOD, desc->textureHeader->LODBias, GX_FALSE, desc->textureHeader->edgeLODEnable, GX_ANISO_1);
@@ -6026,7 +6540,7 @@ index 8171e3b4..3e32ea6c 100644
          GXLoadTexObj(&texObj, (GXTexMapID)texIdx);
          texIdx++;
      }
-@@ -4412,6 +5570,10 @@ static void mapSetPolygon(MapObject* obj, MapFileMesh* mesh) {
+@@ -4412,6 +5614,10 @@ static void mapSetPolygon(MapObject* obj, MapFileMesh* mesh) {
              GXSetVtxAttrFmt(GX_VTXFMT0, GX_VA_TEX0 + i, GX_TEX_ST, GX_S16, (u8)wp->entries[obj->groupIndex].vcdTable->texFrac[i]);
              GXSetArray(GX_VA_TEX0 + i, mesh->vcdTable->texCoords[i]->data, 4);
          }
@@ -6037,7 +6551,7 @@ index 8171e3b4..3e32ea6c 100644
          for (i = 0; i < mesh->displayListCount; i++) {
              GXCallDisplayList((void*)mesh->displayLists.packedLists[i].offset, mesh->displayLists.packedLists[i].size);
          }
-@@ -4524,6 +5686,21 @@ MapFileJoint* mapSearchDmdJoint(MapFileJoint* joint, const char* name) {
+@@ -4524,6 +5730,21 @@ MapFileJoint* mapSearchDmdJoint(MapFileJoint* joint, const char* name) {
      return mapSearchDmdJointSub2(joint, name, "|");
  }
  
@@ -6047,19 +6561,19 @@ index 8171e3b4..3e32ea6c 100644
 +    const MapObject* objects;
 +    s32 count, at, joint;
 +    u32 gen;
-+} sNamed[64];
++} sNamed[256];
 +static struct { /* names no part has (a shop's script looks for its other shelves) */
 +    const MapWork* wp;
 +    s32 count;
 +    u32 gen;
 +    char name[32];
-+} sNotNamed[32];
++} sNotNamed[128];
 +#endif
 +
  /**
   * The map object of the active group whose joint is called name, or NULL;
   * the lookup behind the map object script helpers.
-@@ -4534,20 +5711,58 @@ MapObject* mapGetMapObj(const char* name) { // 1:1
+@@ -4534,20 +5755,58 @@ MapObject* mapGetMapObj(const char* name) { // 1:1
      int j;
      int i;
      MapObject* object;
@@ -6076,7 +6590,7 @@ index 8171e3b4..3e32ea6c 100644
 +    for (h = 2166136261u, i = 0; name[i] != 0; i++) {
 +        h = (h ^ (u8)name[i]) * 16777619u;
 +    }
-+    h = (h ^ h >> 15) & 63;
++    h = (h ^ h >> 15) & 255;
 +    if (sNamed[h].wp == wp && sNamed[h].gen == sNamedGen && sNamed[h].count == wp->entries[0].count &&
 +        sNamed[h].at < sNamed[h].count) {
 +        entry = &wp->entries[sNamed[h].at];
@@ -6085,8 +6599,8 @@ index 8171e3b4..3e32ea6c 100644
 +            return &entry->objects[sNamed[h].joint];
 +        }
 +    }
-+    if (sNotNamed[h & 31].wp == wp && sNotNamed[h & 31].gen == sNamedGen && sNotNamed[h & 31].count == wp->entries[0].count &&
-+        !strcmp(sNotNamed[h & 31].name, name)) {
++    if (sNotNamed[h & 127].wp == wp && sNotNamed[h & 127].gen == sNamedGen && sNotNamed[h & 127].count == wp->entries[0].count &&
++        !strcmp(sNotNamed[h & 127].name, name)) {
 +        return 0;
 +    }
 +#endif
@@ -6109,16 +6623,16 @@ index 8171e3b4..3e32ea6c 100644
      }
 +#ifdef TARGET_PC
 +    if (strlen(name) < sizeof(sNotNamed[0].name)) {
-+        strcpy(sNotNamed[h & 31].name, name);
-+        sNotNamed[h & 31].wp = wp;
-+        sNotNamed[h & 31].count = wp->entries[0].count;
-+        sNotNamed[h & 31].gen = sNamedGen;
++        strcpy(sNotNamed[h & 127].name, name);
++        sNotNamed[h & 127].wp = wp;
++        sNotNamed[h & 127].count = wp->entries[0].count;
++        sNotNamed[h & 127].gen = sNamedGen;
 +    }
 +#endif
      return 0;
  }
  
-@@ -4568,9 +5783,11 @@ void mapObjFlagOn(const char* name, u32 flags) {
+@@ -4568,9 +5827,11 @@ void mapObjFlagOn(const char* name, u32 flags) {
      }
  #if VERSION <= VERSION_DEMO_JP
      obj->flags |= flags;
@@ -6130,7 +6644,7 @@ index 8171e3b4..3e32ea6c 100644
      }
  #endif
  }
-@@ -4597,9 +5814,11 @@ void mapObjFlagOff(const char* name, u32 flags) {
+@@ -4597,9 +5858,11 @@ void mapObjFlagOff(const char* name, u32 flags) {
  static void mapFlgOn(MapObject* obj, u32 flags, BOOL doNext) {
  #if VERSION <= VERSION_DEMO_JP
      obj->flags |= flags;
@@ -6142,27 +6656,33 @@ index 8171e3b4..3e32ea6c 100644
      }
  #endif
      if (obj->child) {
-@@ -4750,6 +5969,7 @@ void mapObjRotate(const char* name, f32 x, f32 y, f32 z) {
+@@ -4750,6 +6013,9 @@ void mapObjRotate(const char* name, f32 x, f32 y, f32 z) {
              MTXConcat(obj->transformMtx, rotX, obj->transformMtx);
          }
          obj->flags |= MAPOBJ_FLAG_TRANSFORM_MTX;
-+        sMtxDirty = TRUE;
++        if (!(obj->flags & MAPOBJ_FLAG_MTX_DIRTY)) {
++            mtxMoved(obj);
++        }
          obj->flags |= MAPOBJ_FLAG_MTX_DIRTY;
      }
  }
-@@ -4769,6 +5989,7 @@ void mapObjTranslate(const char* name, f32 x, f32 y, f32 z) {
+@@ -4769,6 +6035,9 @@ void mapObjTranslate(const char* name, f32 x, f32 y, f32 z) {
          MTXTrans(trans, x / 10.0f, y / 10.0f, z / 10.0f);
          MTXConcat(obj->transformMtx, trans, obj->transformMtx);
          obj->flags |= MAPOBJ_FLAG_TRANSFORM_MTX;
-+        sMtxDirty = TRUE;
++        if (!(obj->flags & MAPOBJ_FLAG_MTX_DIRTY)) {
++            mtxMoved(obj);
++        }
          obj->flags |= MAPOBJ_FLAG_MTX_DIRTY;
      }
  }
-@@ -4788,6 +6009,7 @@ void mapObjScale(const char* name, f32 x, f32 y, f32 z) {
+@@ -4788,6 +6057,9 @@ void mapObjScale(const char* name, f32 x, f32 y, f32 z) {
          MTXScale(scale, x, y, z);
          MTXConcat(obj->transformMtx, scale, obj->transformMtx);
          obj->flags |= MAPOBJ_FLAG_TRANSFORM_MTX;
-+        sMtxDirty = TRUE;
++        if (!(obj->flags & MAPOBJ_FLAG_MTX_DIRTY)) {
++            mtxMoved(obj);
++        }
          obj->flags |= MAPOBJ_FLAG_MTX_DIRTY;
      }
  }
@@ -7295,6 +7815,22 @@ index ea795acc..64f865fb 100644
  
  /**
   * Disc read callback while caching a stream into ARAM:
+diff --git a/src/statuswindow.c b/src/statuswindow.c
+index 6cf7a257..fd6dadd5 100644
+--- a/src/statuswindow.c
++++ b/src/statuswindow.c
+@@ -881,6 +881,11 @@ static void PORT_HOOKABLE(statusWinDisp)(CameraId camId, void* param) {
+         goto menuHints; /* (its row's bottom noted there; the D-pad's menu hints as ever) */
+     }
+     portRowsDrawn(y);
++#ifdef TTYD_GX_AURORA
++    if (wp->closeY > wp->openY && y >= wp->closeY) {
++        goto menuHints; /* (put away, over the picture: a millisecond for nothing) */
++    }
++#endif
+ #endif
+ 
+     e = alwaysDt;
 diff --git a/src/system.c b/src/system.c
 index 3f4cc9f7..91d2c6c9 100644
 --- a/src/system.c

@@ -169,6 +169,7 @@ extern unsigned aurora_ttyd_texture_writes;
 void aurora_ttyd_merged_stats(unsigned* whole_parts);
 extern unsigned gRemembered[3];
 void GXTtydRememberStats(unsigned* kept_made_not_alike);
+void aurora_ttyd_solid_stats(unsigned* with_a_test_without);
 static int statusThread(SceSize size, void* arg) {
     static const char* const seqs[] = {"logo", "title", "game", "map change", "battle", "game over", "load"};
     unsigned last = 0, tick = 0, shown = 0;
@@ -227,7 +228,9 @@ static int statusThread(SceSize size, void* arg) {
                 unsigned r[4];
                 const unsigned d = shown ? shown : 1;
                 GXTtydRememberStats(r);
-                printf("[vita] map draws remembered: %u a frame from what is kept, %u as always; kept %u anew, %u not possible\n", gRemembered[0] / d, gRemembered[2] / d, r[1], r[2]);
+                printf("[vita] map draws remembered: %u a frame from what is kept, %u as always; kept %u anew, %u not possible", gRemembered[0] / d, gRemembered[2] / d, r[1], r[2]);
+                aurora_ttyd_solid_stats(r);
+                printf("; %u draws of characters with a test, %u with none\n", r[0] / d, r[1] / d);
                 gRemembered[0] = gRemembered[1] = gRemembered[2] = 0;
             }
             gShadowBatches[0] = gShadowBatches[1] = gCrowdBatches[0] = gCrowdBatches[1] = 0;
@@ -413,7 +416,7 @@ int main(void) {
     scePowerSetGpuXbarClockFrequency(166);
     sceCtrlSetSamplingMode(SCE_CTRL_MODE_ANALOG_WIDE);
     screenInit();
-    printf("[vita] Paper Mario TTYD for the PS Vita, test 16 (%s), main at %p\n", PORT_GAME_ID, (void*)main);
+    printf("[vita] Paper Mario TTYD for the PS Vita, test 17 (%s), main at %p\n", PORT_GAME_ID, (void*)main);
     t = sceKernelCreateThread("ttyd_status", statusThread, 0x10000100 + 10, 0x10000, 0, SCE_KERNEL_CPU_MASK_USER_2, NULL);
     if (t >= 0) {
         sceKernelStartThread(t, 0, NULL);

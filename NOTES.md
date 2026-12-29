@@ -223,6 +223,25 @@ PC no sale: 2200 fotogramas de esa escena y su combate son iguales con y sin dib
   lugar lo guardado con lo que manda el juego en cada fotograma.
 - Los nodos de grupo, sin nada que dibujar, ya no preparan material ni matrices.
 
+## Prueba 16 en consola
+
+gor_01, mediana 44 (antes 37); la sombra de la valla, bien. Los libros destellan mucho menos y el suelo del teatro ya no: las dos
+cosas son mapa que ahora se dibuja desde lo recordado, así que el fallo está en cómo se mandaba cada fotograma (sin localizar).
+Menús a 30 fps con el hilo de GX parado: winDisp, 14-26 ms. El barco al girar, 15-27 fps.
+
+## Cambios de la prueba 17
+
+- Menús: portCharPackChosen (nombres de personaje en los textos) intentaba abrir un archivo que no existe por cada texto, porque
+  en Vita nunca se leen los paquetes de personajes. También en la pantalla de partidas (loadDraw, 16 ms).
+- Copias que cambian de tamaño (GXFrameBuffer.cpp): un personaje hecho papel (el barco al girar) se copia cada fotograma con otro
+  tamaño, y cada uno creaba textura y destino nuevos (unos 25 ms). Ahora van por pasos de 64 y se reaprovechan.
+- Dibujos macizos (command_processor.cpp SOLID DRAWS, `$TTYD_NO_SOLID`, menú): el telón se dibujaba con prueba de alfa aunque su
+  textura no tiene transparencias, y la GPU pintaba todos sus pliegues y la sala de detrás.
+- Mapa: solo se recalculan las partes que se mueven y lo que cuelga de ellas (sMoved); más nombres recordados en mapGetMapObj.
+- El marcador, guardado fuera de la pantalla, ya no se dibuja (1 ms).
+- Trucos: star_pieces, auto_stylish, no_enemy_escape (Dayzees y Bandits: sus escape_event), always_escape (respeta los combates sin huida).
+- Shaders de consola al día (338 programas, con el de la sombra de la valla).
+
 ## Siguiente
 - effStarStoneDisp_1/2 y effConfettiDisp en un mensaje por malla.
 1. Ver en consola lo que gana la prueba 15; después, lo que quede de `marioStDisp` y `animPoseDrawMtx`.

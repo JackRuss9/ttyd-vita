@@ -115,6 +115,8 @@ extern "C" void portGxReport(char* out, size_t size, unsigned frames) {
 extern "C" unsigned GXTtydFastModels();
 extern "C" unsigned gPartsSent, gMapBatches[4]; // animdrv.c, mapdrv.c
 extern "C" unsigned gRemembered[3];
+extern "C" int aurora_ttyd_solid; // command_processor.cpp SOLID DRAWS
+extern "C" void aurora_ttyd_solid_stats(unsigned* out);
 extern "C" void GXTtydRememberStats(unsigned* out); // command_processor.cpp
 extern "C" unsigned gShadowBatches[2], gCrowdBatches[2]; // shadowdrv.c, extdrv.c
 extern "C" unsigned aurora_ttyd_xf_skipped(void);
@@ -183,6 +185,7 @@ extern "C" int portGxStart(int argc, char** argv) {
     aurora_ttyd_texture_rest = getenv("TTYD_NO_FAST_TEXTURES") == nullptr; // (not all looked at again each frame)
     // characters, pictures and letters as native draws (a native draw is a short message to the renderer's thread)
     aurora_ttyd_auto_end = getenv("TTYD_NO_NATIVE_DRAWS") == nullptr;
+    aurora_ttyd_solid = getenv("TTYD_NO_SOLID") == nullptr;
     // ...and what they share worked out once
     aurora_ttyd_fast_models = getenv("TTYD_NO_FAST_MODELS") == nullptr;
     if (const char* wide = getenv("TTYD_WIDESCREEN"); wide != nullptr && wide[0] == '1')
@@ -227,6 +230,8 @@ extern "C" void portGxFrameEnd(void) {
             GXTtydRememberStats(r);
             printf("[stats] remembered: game %u from what is kept, %u to keep, %u as always; renderer %u, %u, %u not possible, %u not alike\n", gRemembered[0] / 60, gRemembered[1], gRemembered[2] / 60, r[0] / 60, r[1], r[2], r[3]);
             gRemembered[0] = gRemembered[1] = gRemembered[2] = 0;
+            aurora_ttyd_solid_stats(r);
+            printf("[stats] solid: %u draws of characters and curtains with a test, %u with none\n", r[0] / 60, r[1] / 60);
         }
         gPartsSent = gMapBatches[0] = gMapBatches[1] = gMapBatches[2] = 0;
         gPosePlans[0] = gPosePlans[1] = gPosePlans[2] = gPosePlans[3] = 0;
