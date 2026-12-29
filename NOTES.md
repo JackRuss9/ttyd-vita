@@ -283,6 +283,17 @@ Los lomos de los libros del estudio pierden su capa algún fotograma suelto.
   de Paper Cut y las lecturas de variables de entorno repetidas.
 - Truco `always_bingo`. Registro: qué hacían los fotogramas que tardan más de 17,8 ms ("late frames").
 
+## Prueba 19 en consola
+- Subida de nivel mejor, aún con bajadas; la plaza llega a ratos a 60; el agua del puerto parpadea; un libro del estudio cambia de color tras un corte de cámara; cierre en tik_19 (primer cofre negro).
+
+## Cambios de la prueba 20
+- **Cierre**: los modelos sin textura (MOBJ_BlackTreasureBox) no tienen paleta y `keepOf` (animdrv.c) la leía.
+- **Libro del estudio (y probablemente el agua)**: en la Vita, un dibujo del mapa con el mismo material que el anterior reutiliza sus texturas (`sameMaterial`), pero el tamaño de la textura para las coordenadas sale de `g_gxState.textures`, y `vita_model_texture` dejaba ahí la del último personaje. Ahora sube la generación de texturas. El PC no tiene ese atajo: allí no se ve.
+- **Plaza**: las partes guardadas de los personajes buscaban su textura otra vez en cada fotograma (9 de cada 10 muestras de ese trabajo). Se reutiliza su grupo.
+- **Subida de nivel**: el confeti va en mensajes de hasta 1024 esquinas (`GXTtydPartBegin`); vértices directos sencillos con cambio de bytes solo.
+- **Lotes del mapa**: las parejas de piezas distinguen «en el mismo plano» de «justo delante», cuentan el lado visible y las piezas iguales; se miran en cada fotograma con cámara nueva; las que cambian de orden una y otra vez salen de los lotes. Lo que un grupo pinta después de una capa transparente va en su turno (`batchesLate`: carteles sobre pintadas).
+- Para PC: `TTYD_DEPTH_NOISE` (profundidad con ruido, como el redondeo de la Vita) y `TTYD_REMEMBER_SOME=n`.
+
 ## Siguiente
 1. Ver en consola lo que gana la prueba 15; después, lo que quede de `marioStDisp` y `animPoseDrawMtx`.
 2. Estados guardados, imágenes de LiveArea, programas USA y JPN.

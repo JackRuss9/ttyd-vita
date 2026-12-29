@@ -3327,7 +3327,7 @@ index 0ac30841..8468b6d2 100644
  static USER_FUNC(_get_escape_rate) {
      BattleWork* wp = _battleWorkPointer;
 diff --git a/src/driver/animdrv.c b/src/driver/animdrv.c
-index 9b1210f3..86b6ad0a 100644
+index 9b1210f3..b8999e36 100644
 --- a/src/driver/animdrv.c
 +++ b/src/driver/animdrv.c
 @@ -54,6 +54,7 @@ static int portWalkTraceOn(void) {
@@ -3758,7 +3758,7 @@ index 9b1210f3..86b6ad0a 100644
                      for (jj = 0; jj < drawCallCount; jj++, drawCall++) {
                          s32 fd2;
                          u16 cnt2;
-@@ -7274,6 +7487,911 @@ static inline f32 _animCamAngle(void) {
+@@ -7274,6 +7487,913 @@ static inline f32 _animCamAngle(void) {
  #endif
  }
  
@@ -4370,7 +4370,9 @@ index 9b1210f3..86b6ad0a 100644
 +    const s32 mode = wp->currDispMode, poseId = p->poseId;
 +    const u32* pos = (const u32*)(wp->useFloatScratch ? (void*)wp->vtxArrayPos : (void*)pose->vtxArrayPos);
 +    const s32 posWords = (s32)data->bufferPosNum * 3, texWords = (s32)(data->bufferTexAnimNum * sizeof(AnimTexMtx) / 4);
-+    const void* textures = *((TEXPalette**)wp->textures[wp->files[pose->fileId].textureId].handle->data);
++    const s32 textureId = wp->files[pose->fileId].textureId; /* (none: a model of plain colours, the black chests) */
++    const void* handle = textureId >= 0 && data->texDataCount > 0 ? wp->textures[textureId].handle : NULL;
++    const void* textures = handle != NULL ? *((TEXPalette**)wp->textures[textureId].handle->data) : NULL;
 +    PoseKeep* k = NULL;
 +    s32 i;
 +    BOOL same;
@@ -4670,7 +4672,7 @@ index 9b1210f3..86b6ad0a 100644
  /**
   * Draws a pose with matrix for draw stage xluMode (skipped when the animation file has nothing for that stage,
   * or for a field pose in battle and a battle pose on the field):
-@@ -7429,20 +8547,18 @@ void _animPoseDrawMtx(AnimationPose* pose, Mtx matrix, s32 xluMode, f32 rotY, f3
+@@ -7429,20 +8549,18 @@ void _animPoseDrawMtx(AnimationPose* pose, Mtx matrix, s32 xluMode, f32 rotY, f3
          DCFlushRange(pose->vtxArrayPos, animPoseGetBaseData(pose)->bufferPosNum * sizeof(Vec));
          DCFlushRange(pose->vtxArrayNrm, animPoseGetBaseData(pose)->bufferNrmNum * sizeof(Vec));
      }
@@ -4701,7 +4703,7 @@ index 9b1210f3..86b6ad0a 100644
      dispProc(-1, data->groupCount - 1, keyframeIdx, nextKeyframeIdx, keyframeBlend);
  #ifdef TARGET_PC
      /* Cool Mode: the glasses on the head dispProc kept, in the model's solid stages (1 and 2: flag 2 is
-@@ -7844,6 +8960,55 @@ void _animPoseDrawMtx(AnimationPose* pose, Mtx matrix, s32 xluMode, f32 rotY, f3
+@@ -7844,6 +8962,55 @@ void _animPoseDrawMtx(AnimationPose* pose, Mtx matrix, s32 xluMode, f32 rotY, f3
   * so the overlay can be drawn with the character's image;
   * with rectangle caching on, the rectangle is only remeasured when it changes.
   */
@@ -4757,7 +4759,7 @@ index 9b1210f3..86b6ad0a 100644
  static void animPaperPoseDispSub(s32 unused, AnimationPose* arg) {
      AnimationPose* pose;
      AnimData* d;
-@@ -7887,8 +9052,20 @@ static void animPaperPoseDispSub(s32 unused, AnimationPose* arg) {
+@@ -7887,8 +9054,20 @@ static void animPaperPoseDispSub(s32 unused, AnimationPose* arg) {
  #endif
      scale *= 25.74f / (d->bboxMax.y - d->bboxMin.y);
      hh = 0.75f * DEMOGetRenderModeObj()->efbHeight;
@@ -4779,7 +4781,7 @@ index 9b1210f3..86b6ad0a 100644
      MTXTrans(m, 0.0f, 0.25f * -(f32)DEMOGetRenderModeObj()->efbHeight - d->bboxMin.y * scale, 0.0f);
      flags = pose->flags;
      matFlag = pose->materialFlag;
-@@ -7904,6 +9081,9 @@ static void animPaperPoseDispSub(s32 unused, AnimationPose* arg) {
+@@ -7904,6 +9083,9 @@ static void animPaperPoseDispSub(s32 unused, AnimationPose* arg) {
          PSMTXCopy(m, pose->matrix);
      }
  #ifdef TARGET_PC
@@ -4789,7 +4791,7 @@ index 9b1210f3..86b6ad0a 100644
      portPaperBoxBegin(); /* the box as the pixel engine counts it (port/paper_box.h) */
      /* Remake models: the remake's character drawn into the capture, so the paper form (plane, boat, tube, side-step,
       * pipe, spring, spin) wears it; the box is then the GX one (its vertices), and the sizes below stay the game's */
-@@ -7922,8 +9102,21 @@ static void animPaperPoseDispSub(s32 unused, AnimationPose* arg) {
+@@ -7922,8 +9104,21 @@ static void animPaperPoseDispSub(s32 unused, AnimationPose* arg) {
  #ifdef TARGET_PC
      pose = arg;
  #endif
@@ -4812,7 +4814,7 @@ index 9b1210f3..86b6ad0a 100644
  #ifdef TARGET_PC
      {
          /* PC port: the GameCube's box holds the pixels that passed the alpha test; the GX box here is the
-@@ -7936,6 +9129,16 @@ static void animPaperPoseDispSub(s32 unused, AnimationPose* arg) {
+@@ -7936,6 +9131,16 @@ static void animPaperPoseDispSub(s32 unused, AnimationPose* arg) {
              bottom = b2;
          }
      }
@@ -4829,7 +4831,7 @@ index 9b1210f3..86b6ad0a 100644
  #endif
      if (left > right) {
          left = 0;
-@@ -8022,7 +9225,7 @@ static void animPaperPoseDispSub(s32 unused, AnimationPose* arg) {
+@@ -8022,7 +9227,7 @@ static void animPaperPoseDispSub(s32 unused, AnimationPose* arg) {
      pose->paperTexScaleY = (f32)(pose->paperRectBottom - pose->paperRectTop) / (f32)h;
      GXSetTexCopySrc(left, top, w, h);
      GXSetTexCopyDst(w, h, GX_TF_RGB5A3, GX_FALSE);
@@ -4838,7 +4840,7 @@ index 9b1210f3..86b6ad0a 100644
  #ifdef TARGET_PC
      if (!pose->paperCapture0) {
          pose->paperCapture1 = 0;
-@@ -8065,13 +9268,13 @@ int portAnimCaptureDraw(int poseId, const char* anim, f32 frame, int mirror, int
+@@ -8065,13 +9270,13 @@ int portAnimCaptureDraw(int poseId, const char* anim, f32 frame, int mirror, int
      pose->materialColor = (GXColor){0xFF, 0xFF, 0xFF, 0xFF};
      pose->materialColor2 = (GXColor){0xFF, 0xFF, 0xFF, 0xFF};
      pose->materialLightFlag = 0;
@@ -4854,7 +4856,7 @@ index 9b1210f3..86b6ad0a 100644
      GXReadBoundingBox(&left, &top, &right, &bottom);
      if (portPaperBoxEnd(&l2, &t2, &r2, &b2) && left <= right) {
          left = l2, top = t2, right = r2, bottom = b2;
-@@ -8161,7 +9364,7 @@ void animPoseDisp_MakeExtTexture(const char* group, const char* anim, f32 frame,
+@@ -8161,7 +9366,7 @@ void animPoseDisp_MakeExtTexture(const char* group, const char* anim, f32 frame,
  
      hw = 0.5f * DEMOGetRenderModeObj()->fbWidth;
      hh = 0.75f * DEMOGetRenderModeObj()->efbHeight;
@@ -4863,7 +4865,7 @@ index 9b1210f3..86b6ad0a 100644
      GXClearBoundingBox();
      MTXTrans(m, 0.0f, 0.25f * -(f32)DEMOGetRenderModeObj()->efbHeight, 0.0f);
      flags = pose->flags;
-@@ -8179,7 +9382,7 @@ void animPoseDisp_MakeExtTexture(const char* group, const char* anim, f32 frame,
+@@ -8179,7 +9384,7 @@ void animPoseDisp_MakeExtTexture(const char* group, const char* anim, f32 frame,
      pose->materialColor2 = col2;
      pose->flags = flags;
      pose->materialFlag = matFlag;
@@ -5961,7 +5963,7 @@ index 7937ac3c..462ebff7 100644
  					 * pixels); the kept capture samples the same texture */
  					GXAliasCopyTex(buf->address, sh->data->address);
 diff --git a/src/driver/mapdrv.c b/src/driver/mapdrv.c
-index 8171e3b4..610863c4 100644
+index 8171e3b4..6c2c8106 100644
 --- a/src/driver/mapdrv.c
 +++ b/src/driver/mapdrv.c
 @@ -1,6 +1,9 @@
@@ -6165,7 +6167,7 @@ index 8171e3b4..610863c4 100644
                          o->flags |= MAPOBJ_FLAG_MTX_DIRTY;
                      }
                  }
-@@ -2336,11 +2427,332 @@ static inline BOOL mapObjIsTranslucent(u32 flags, GXColor objColor, GXColor matC
+@@ -2336,11 +2427,361 @@ static inline BOOL mapObjIsTranslucent(u32 flags, GXColor objColor, GXColor matC
  /** Draws every packed display list of the mesh straight from the map file. */
  static inline void callPackedLists(MapFileMesh* mesh) {
      int j;
@@ -6350,6 +6352,17 @@ index 8171e3b4..610863c4 100644
 +        h = (h + 1) & (REMEMBER_ITEMS - 1);
 +    }
 +    *id = h;
++#ifndef __vita__
++    {
++        static int some = -1; /* $TTYD_REMEMBER_SOME=n: one in n is never kept, as those a program of the chip can't draw */
++        if (some < 0) {
++            some = getenv("TTYD_REMEMBER_SOME") != NULL ? atoi(getenv("TTYD_REMEMBER_SOME")) : 0;
++        }
++        if (some != 0 && (h * 2654435761u >> 20) % (u32)some == 0) {
++            return 0;
++        }
++    }
++#endif
 +    if (r->key == NULL) {
 +        if (sRememberCount >= REMEMBER_ITEMS * 3 / 4) {
 +            return 0;
@@ -6398,6 +6411,24 @@ index 8171e3b4..610863c4 100644
 + * are drawn. $TTYD_NO_MAP_LIFT */
 +static s32 mapLift(const MapObject* obj);
 +static f32 liftDepth(s32 lift) {
++    static int off = -1;
++    if (off < 0) {
++        off = getenv("TTYD_NO_MAP_LIFT") != NULL;
++    }
++#ifndef __vita__
++    {
++        static int noise = -1; /* $TTYD_DEPTH_NOISE: as a chip that does not give two ways to the same place the same depth */
++        if (noise < 0) {
++            noise = getenv("TTYD_DEPTH_NOISE") != NULL;
++        }
++        if (noise) {
++            return 1.0f - 0.0004f * (f32)(off ? 0 : lift > 12 ? 12 : lift) + 0.00015f * ((f32)(rand() & 255) / 127.5f - 1.0f);
++        }
++    }
++#endif
++    if (off) {
++        return 1.0f;
++    }
 +    return 1.0f - 0.0004f * (f32)(lift > 12 ? 12 : lift);
 +}
 +static f32 rememberDepth(const CameraEntry* camera, f32 scale) {
@@ -6498,7 +6529,7 @@ index 8171e3b4..610863c4 100644
  /**
   * Draws one map object on camera cam: for objects drawn inside a group, sets the GX blend,
   * alpha test and z mode for its blend mode and (flag 0x8000) biases the depth projection by its index among its
-@@ -2422,6 +2834,140 @@ u8 portRemakeMapMinAlpha(const MapFileJoint* jt) {
+@@ -2422,6 +2863,140 @@ u8 portRemakeMapMinAlpha(const MapFileJoint* jt) {
      return jt != NULL ? remakeMinAlpha(jt) : 0xFF;
  }
  #endif
@@ -6639,7 +6670,7 @@ index 8171e3b4..610863c4 100644
  static void _mapDispMapObj(CameraId cam, MapObject* obj) {
      CameraEntry* camera;
      CameraEntry* cur;
-@@ -2443,6 +2989,18 @@ static void _mapDispMapObj(CameraId cam, MapObject* obj) {
+@@ -2443,6 +3018,18 @@ static void _mapDispMapObj(CameraId cam, MapObject* obj) {
      int remakeUnmark;
      int remakeGc;
  #endif
@@ -6658,7 +6689,7 @@ index 8171e3b4..610863c4 100644
  #ifdef TARGET_PC
      /* tests: the draws that follow named by the part's joint (the lighting log, port/gxlog.h) */
      PORT_GXLOG_NAME(obj->joints != NULL ? obj->joints->name : NULL);
-@@ -2541,6 +3099,16 @@ static void _mapDispMapObj(CameraId cam, MapObject* obj) {
+@@ -2541,6 +3128,16 @@ static void _mapDispMapObj(CameraId cam, MapObject* obj) {
  #endif
      camera = camGetPtr(cam);
      current_mp = obj;
@@ -6675,7 +6706,7 @@ index 8171e3b4..610863c4 100644
      if (obj->flags & MAPOBJ_FLAG_IN_GROUP) {
          if (obj->flags & MAPOBJ_FLAG_DEPTH_BIAS) {
              n = 0;
-@@ -2678,9 +3246,24 @@ static void _mapDispMapObj(CameraId cam, MapObject* obj) {
+@@ -2678,9 +3275,24 @@ static void _mapDispMapObj(CameraId cam, MapObject* obj) {
                      portRemakeDeferredGcPart();
                  }
  #endif
@@ -6700,7 +6731,7 @@ index 8171e3b4..610863c4 100644
              }
  
          } else {
-@@ -2709,6 +3292,11 @@ static void _mapDispMapObj(CameraId cam, MapObject* obj) {
+@@ -2709,6 +3321,11 @@ static void _mapDispMapObj(CameraId cam, MapObject* obj) {
      if (remakeGc) {
          portRemakeDeferredGcEnd();
      }
@@ -6712,7 +6743,7 @@ index 8171e3b4..610863c4 100644
  #endif
      if (obj->flags & MAPOBJ_FLAG_DEPTH_BIAS) {
          GXSetProjection(camera->projection, camera->projType);
-@@ -2752,10 +3340,10 @@ static void mapDispMapGrp(CameraId cam, MapObject* obj) {
+@@ -2752,10 +3369,10 @@ static void mapDispMapGrp(CameraId cam, MapObject* obj) {
  static void mapDispMapObj_off(CameraId cam, MapObject* obj) {
      u16 left, top, right, bottom;
  
@@ -6725,7 +6756,7 @@ index 8171e3b4..610863c4 100644
      GXReadBoundingBox(&left, &top, &right, &bottom);
      offscreenAddBoundingBox(obj->offscreenId, left, top, right, bottom);
  }
-@@ -2764,10 +3352,10 @@ static void mapDispMapObj_off(CameraId cam, MapObject* obj) {
+@@ -2764,10 +3381,10 @@ static void mapDispMapObj_off(CameraId cam, MapObject* obj) {
  static void mapDispMapGrp_off(CameraId cam, MapObject* obj) {
      u16 left, top, right, bottom;
  
@@ -6738,7 +6769,7 @@ index 8171e3b4..610863c4 100644
      GXReadBoundingBox(&left, &top, &right, &bottom);
      offscreenAddBoundingBox(obj->offscreenId, left, top, right, bottom);
  }
-@@ -2860,19 +3448,19 @@ static void _mapDispMapGrp_NoMaterial(CameraId cam, MapObject* obj) {
+@@ -2860,19 +3477,19 @@ static void _mapDispMapGrp_NoMaterial(CameraId cam, MapObject* obj) {
   * draws the object untextured and stores the screen rectangle the GPU reports in obj->screenRect.
   */
  static void mapDispMapObj_bbox(CameraId cam, MapObject* obj) {
@@ -6762,7 +6793,7 @@ index 8171e3b4..610863c4 100644
      GXReadBoundingBox(&obj->screenRect[0], &obj->screenRect[1], &obj->screenRect[2], &obj->screenRect[3]);
  }
  
-@@ -2897,6 +3485,757 @@ static inline BOOL mapClipTest(Vec* v) {
+@@ -2897,6 +3514,897 @@ static inline BOOL mapClipTest(Vec* v) {
  /* PC widescreen: WIDE_X widens the horizontal limit to the 16:9 view's edge */
  #define MAP_CLIP_IN(v) ((v).z > -1.0f && (v).z < 0.0f && (v).x >= -WIDE_X(1.0f) && (v).x <= WIDE_X(1.0f) && (v).y >= -1.0f && (v).y <= 1.0f)
  
@@ -6821,7 +6852,10 @@ index 8171e3b4..610863c4 100644
 +    u8 in;     /* is in the batches now */
 +    u32 head;  /* its blendMode and camera, as they were */
 +    GXColor color;
++    u8 late;   /* it covers a see-through part of its group, drawn before it: only in its turn */
 +    u8 lift;   /* the same, whether or not it is in the batches */
++    unsigned ordered; /* the frame its place in it was looked at */
++    f32 order;
 +    u8 level;  /* it lies on parts of the levels below, in one plane, and is the one seen: drawn after them */
 +} BatchObject;
 +typedef struct {
@@ -6852,7 +6886,7 @@ index 8171e3b4..610863c4 100644
 +static BOOL batchable(const BatchObject* o) {
 +    const MapObject* obj = o->obj;
 +    s32 i;
-+    if (!(obj->flags & MAPOBJ_FLAG_DISPLAY_LIST) || (obj->flags & ~(BATCH_FLAGS | MAPOBJ_FLAG_MTX_DIRTY)) || obj->cameraId != CAMERA_3D ||
++    if (o->late || !(obj->flags & MAPOBJ_FLAG_DISPLAY_LIST) || (obj->flags & ~(BATCH_FLAGS | MAPOBJ_FLAG_MTX_DIRTY)) || obj->cameraId != CAMERA_3D ||
 +        obj->blendMode > 1 || obj->joints->partCount < 1 || obj->joints->partCount > 8 || obj->joints->drawMode->cullMode == 2) {
 +        return FALSE;
 +    }
@@ -6883,13 +6917,21 @@ index 8171e3b4..610863c4 100644
 + * one seen, and that is the farther one (dispEntry). Batches are drawn first of all, by levels: what is seen over another part
 + * goes a level above it. All of a room's triangles, by plane, then side by side along the plane. */
 +typedef struct {
-+    f32 at[3][2]; /* along the plane's two axes */
 +    s16 obj;
 +    s16 back; /* it faces the other way */
++    f32 plane[4], v[3][3];
 +} BatchTri;
 +#define BATCH_PAIRS 4096
-+static s16 sPairs[BATCH_PAIRS][2];
-+static s8 sPairOver[BATCH_PAIRS]; /* 1: the first is the one seen, -1: the second, 0: neither for sure */
++#define BATCH_TIE 0.002f /* nearer than this, in the room's units, two planes are one: the chip's depth has no more to tell them by */
++typedef struct {
++    s16 a, b;
++    f32 plane[4];
++    s8 side; /* they are seen from: 1, where the plane points, -1, from behind, 0, both */
++    s8 tie;  /* in one plane; otherwise b lies before a, seen from where the plane points */
++    s8 last; /* today, as the game draws them: 1, a after b, -1, b after a, 0, not seen, 2, no telling */
++    s8 over; /* today: 1, a is over b, -1, b over a, 0, not seen, 2, no telling (sisters of a group: the order of the file) */
++} BatchPair;
++static BatchPair sPairs[BATCH_PAIRS];
 +static s32 sPairCount;
 +typedef struct {
 +    u32 key; /* its plane */
@@ -6910,7 +6952,7 @@ index 8171e3b4..610863c4 100644
 +
 +static void batchTri(s32 obj, const f32 v[3][3]) {
 +    f32 n[3], u[3], w[3], len, d;
-+    s32 i, big = 0, a, b, copies;
++    s32 i, big = 0, a, copies;
 +    BOOL back;
 +    for (i = 0; i < 3; i++) {
 +        u[i] = v[1][i] - v[0][i];
@@ -6931,9 +6973,8 @@ index 8171e3b4..610863c4 100644
 +    n[0] *= len, n[1] *= len, n[2] *= len;
 +    d = n[0] * v[0][0] + n[1] * v[0][1] + n[2] * v[0][2];
 +    a = big == 0 ? 1 : 0;
-+    b = big == 2 ? 1 : 2;
 +    copies = 1;
-+    for (i = 0; i < copies && sTriCount < sTriRoom; i++) {
++    for (i = 0; i < copies && (sTris == NULL || sTriCount < sTriRoom); i++) {
 +        BatchTriKey* key = &sTriKeys[sTriCount];
 +        BatchTri* t = &sTris[sTriCount];
 +        const f32 cell = d * 1.0f + 0.37f;
@@ -6946,14 +6987,16 @@ index 8171e3b4..610863c4 100644
 +        if (i == 1) {
 +            dc = part < 0.2f ? c - 1 : c + 1;
 +        }
++        if (sTris == NULL) {
++            sTriCount++; /* (only how many) */
++            continue;
++        }
 +        key->key = ((u32)(s32)floorf(n[0] * 20.37f + 0.5137f) * 73856093u) ^ ((u32)(s32)floorf(n[1] * 20.37f + 0.5137f) * 19349663u) ^
 +                 ((u32)(s32)floorf(n[2] * 20.37f + 0.5137f) * 83492791u) ^ ((u32)dc * 2654435761u);
 +        t->obj = (s16)obj;
 +        t->back = back;
-+        for (k = 0; k < 3; k++) {
-+            t->at[k][0] = v[k][a];
-+            t->at[k][1] = v[k][b];
-+        }
++        t->plane[0] = n[0], t->plane[1] = n[1], t->plane[2] = n[2], t->plane[3] = d;
++        memcpy(t->v, v, sizeof t->v);
 +        key->lo = v[0][a] < v[1][a] ? v[0][a] : v[1][a];
 +        key->lo = v[2][a] < key->lo ? v[2][a] : key->lo;
 +        key->tri = sTriCount++;
@@ -6962,11 +7005,18 @@ index 8171e3b4..610863c4 100644
 +
 +/* do they share more than an edge: no side of either has the other all outside it, by a twentieth of a unit */
 +static BOOL batchTrisCross(const BatchTri* x, const BatchTri* y) {
++    const f32 nx_ = fabsf(x->plane[0]), ny_ = fabsf(x->plane[1]), nz_ = fabsf(x->plane[2]);
++    const s32 big = nx_ >= ny_ && nx_ >= nz_ ? 0 : ny_ >= nz_ ? 1 : 2, u = big == 0 ? 1 : 0, w = big == 2 ? 1 : 2;
++    f32 at[2][3][2]; /* along the plane's two axes */
 +    s32 turn, i, k;
++    for (i = 0; i < 3; i++) {
++        at[0][i][0] = x->v[i][u], at[0][i][1] = x->v[i][w];
++        at[1][i][0] = y->v[i][u], at[1][i][1] = y->v[i][w];
++    }
 +    for (turn = 0; turn < 2; turn++) {
-+        const BatchTri *p = turn ? y : x, *q = turn ? x : y;
++        const f32(*p)[2] = (const f32(*)[2])at[turn], (*q)[2] = (const f32(*)[2])at[1 - turn];
 +        for (i = 0; i < 3; i++) {
-+            const f32 *a = p->at[i], *b = p->at[(i + 1) % 3], *c = p->at[(i + 2) % 3];
++            const f32 *a = p[i], *b = p[(i + 1) % 3], *c = p[(i + 2) % 3];
 +            f32 nx = b[1] - a[1], ny = a[0] - b[0], in, len = sqrtf(nx * nx + ny * ny);
 +            BOOL out = TRUE;
 +            if (len < 1e-4f) {
@@ -6975,7 +7025,7 @@ index 8171e3b4..610863c4 100644
 +            in = nx * (c[0] - a[0]) + ny * (c[1] - a[1]);
 +            len = in < 0.0f ? -len : len;
 +            for (k = 0; k < 3 && out; k++) {
-+                out = (nx * (q->at[k][0] - a[0]) + ny * (q->at[k][1] - a[1])) / len < 0.05f;
++                out = (nx * (q[k][0] - a[0]) + ny * (q[k][1] - a[1])) / len < 0.05f;
 +            }
 +            if (out) {
 +                return FALSE;
@@ -7035,7 +7085,11 @@ index 8171e3b4..610863c4 100644
 +                        case 0x98:
 +                            memcpy(at[v % 3], w, sizeof w);
 +                            if (v >= 2) {
-+                                batchTri(index, at);
++                                f32 other[3][3]; /* (each second one goes round the other way) */
++                                memcpy(other[0], at[1], sizeof w);
++                                memcpy(other[1], at[0], sizeof w);
++                                memcpy(other[2], at[2], sizeof w);
++                                batchTri(index, (v & 1) ? other : at);
 +                            }
 +                            break;
 +                        default: /* a fan; four corners are one of two triangles */
@@ -7059,70 +7113,149 @@ index 8171e3b4..610863c4 100644
 +    return obj->joints->partCount >= 1 && obj->joints->partCount <= 8 && obj->blendMode <= 1 && !(obj->flags & MAPOBJ_FLAG_DISABLE);
 +}
 +
-+/* (each two parts once; the same for a part and one alike in a batch: no matter which is seen) */
-+static u32 sPairSeen[2048];
-+static BOOL batchPair(s32 a, s32 b) {
-+    const u32 key = a < b ? (u32)a << 16 | (u32)b : (u32)b << 16 | (u32)a;
-+    u32 h = key * 2654435761u >> 21, n;
-+    for (n = 0; n < 2048; n++, h = (h + 1) & 2047) {
-+        if (sPairSeen[h] == key + 1) {
-+            return FALSE;
-+        }
++/* two parts of the room, one on the other or just before it: once for each side they are seen from */
++static u16 sPairSeen[8192];
++static void batchPair(const BatchTri* x, const BatchTri* y) {
++    f32 lo = 0.0f, hi = 0.0f, lo2 = 0.0f, hi2 = 0.0f;
++    const MapObject* obj = sBatchObjects[x->obj].obj;
++    BatchPair p;
++    u32 h, n;
++    s32 i;
++    for (i = 0; i < 3; i++) { /* how far y's corners are from x's plane, and x's from y's */
++        const f32 e = x->plane[0] * y->v[i][0] + x->plane[1] * y->v[i][1] + x->plane[2] * y->v[i][2] - x->plane[3];
++        const f32 g = y->plane[3] - (y->plane[0] * x->v[i][0] + y->plane[1] * x->v[i][1] + y->plane[2] * x->v[i][2]);
++        lo = i == 0 || e < lo ? e : lo, hi = i == 0 || e > hi ? e : hi;
++        lo2 = i == 0 || g < lo2 ? g : lo2, hi2 = i == 0 || g > hi2 ? g : hi2;
++    }
++    if (hi2 - lo2 < hi - lo) {
++        lo = lo2, hi = hi2;
++    }
++    p.tie = lo >= -BATCH_TIE && hi <= BATCH_TIE;
++    if (!p.tie && ((lo < -BATCH_TIE && hi > BATCH_TIE) || hi > 1.5f || lo < -1.5f)) {
++        return; /* (they cross, or are well apart: the depth tells them) */
++    }
++    p.side = 0;
++    if (obj->joints->drawMode->cullMode < 2 && sBatchObjects[y->obj].obj->joints->drawMode->cullMode < 2) {
++        p.side = (x->back != 0) == (obj->joints->drawMode->cullMode == 1) ? 1 : -1;
++    }
++    p.a = x->obj, p.b = y->obj;
++    if (p.tie ? p.a > p.b : lo + hi < 0.0f) {
++        p.a = y->obj, p.b = x->obj;
++    }
++    memcpy(p.plane, x->plane, sizeof p.plane);
++    h = ((u32)(u16)p.a * 2654435761u ^ (u32)(u16)p.b * 40503u * 65537u ^ (u32)(p.side + 1) * 73856093u ^ (u32)p.tie * 19349663u) >> 19;
++    for (n = 0; n < 8192; n++, h = (h + 1) & 8191) {
++        const BatchPair* q = &sPairs[sPairSeen[h] - 1];
 +        if (sPairSeen[h] == 0) {
-+            const BatchPart p = {&sBatchObjects[a], 0, 0}, q = {&sBatchObjects[b], 0, 0};
-+            sPairSeen[h] = key + 1;
-+            return p.o->obj->joints->partCount != 1 || q.o->obj->joints->partCount != 1 || !batchable(p.o) || !batchable(q.o) ||
-+                   !batchAlike(&p, &q);
++            break;
++        }
++        if (q->a == p.a && q->b == p.b && q->side == p.side && q->tie == p.tie &&
++            q->plane[0] * p.plane[0] + q->plane[1] * p.plane[1] + q->plane[2] * p.plane[2] > 0.99f &&
++            fabsf(q->plane[3] - p.plane[3]) < 1.0f) {
++            return;
 +        }
 +    }
-+    return TRUE;
++    if (sPairCount < BATCH_PAIRS) {
++        p.over = p.last = 0;
++        sPairs[sPairCount++] = p;
++        sPairSeen[h] = (u16)sPairCount;
++    }
 +}
 +
 +/* how far down the frame a part is drawn (mapDisp, dispEntry) */
-+static f32 batchOrderOf(const BatchObject* o) {
++static f32 batchOrderOf(BatchObject* o) {
 +    const MapObject* shown = o->root != NULL ? o->root : o->obj;
 +    const f32(*view)[4] = (const f32(*)[4])camGetPtr(CAMERA_3D)->view;
++    f32 z;
 +    Vec c;
++    if (o->ordered == sBatchFrame) {
++        return o->order;
++    }
 +    PSMTXMultVec((MtxPtr)shown->modelWorldMtx, (Vec*)&shown->center, &c);
-+    return (shown->blendMode == 1 ? 1e6f : 0.0f) - (view[2][0] * c.x + view[2][1] * c.y + view[2][2] * c.z + view[2][3]);
++    z = -(view[2][0] * c.x + view[2][1] * c.y + view[2][2] * c.z + view[2][3]);
++    o->ordered = sBatchFrame;
++    return o->order = (shown->blendMode == 1 ? 1e6f : 0.0f) + z;
 +}
-+/* who is seen of each two, by today's camera; TRUE: it is another than it was, with one of them in a batch */
++/* who is seen of each two, by today's camera; TRUE: it is another than it was */
 +static BOOL batchesOver(void) {
++    const f32(*view)[4] = (const f32(*)[4])camGetPtr(CAMERA_3D)->view;
 +    BOOL turned = FALSE;
++    f32 eye[3];
 +    s32 i;
++    for (i = 0; i < 3; i++) {
++        eye[i] = -(view[0][i] * view[0][3] + view[1][i] * view[1][3] + view[2][i] * view[2][3]);
++    }
 +    for (i = 0; i < sPairCount; i++) {
-+        const BatchObject *a = &sBatchObjects[sPairs[i][0]], *b = &sBatchObjects[sPairs[i][1]];
-+        const f32 x = batchOrderOf(a), y = batchOrderOf(b);
-+        const s8 over = x > y ? 1 : x < y ? -1 : 0; /* (0: sisters of a group, the order of the file) */
-+        if (over != sPairOver[i]) {
-+            sPairOver[i] = over;
-+            turned |= a->in | b->in;
++        BatchPair* p = &sPairs[i];
++        const BOOL front = p->plane[0] * eye[0] + p->plane[1] * eye[1] + p->plane[2] * eye[2] > p->plane[3];
++        s8 over = 0, last = 0; /* (their backs: not drawn) */
++        if (p->side == 0 || front == (p->side > 0)) {
++            const f32 x = batchOrderOf(&sBatchObjects[p->a]), y = batchOrderOf(&sBatchObjects[p->b]);
++            last = x > y ? 1 : x < y ? -1 : 2;
++            over = p->tie ? last : front ? -1 : 1;
 +        }
++        turned |= last != p->last;
++        p->last = last;
++        turned |= over != p->over;
++        p->over = over;
 +    }
 +    return turned;
 +}
 +
-+static int sLiftOn = -1;
-+static void batchLifts(void) {
-+    s32 i, turn;
-+    BOOL again = TRUE;
-+    if (sLiftOn < 0) {
-+        sLiftOn = getenv("TTYD_NO_MAP_LIFT") == NULL;
++/* The one drawn last covers the other wherever they are as near, and also what is before it and leaves no depth (dirt on a wall,
++ * a scrawl under a poster): it can't be in the batches, that are drawn first, if the other is drawn after them. */
++static BatchObject* batchEarly(const BatchPair* p) {
++    BatchObject *late = &sBatchObjects[p->last < 0 ? p->b : p->a], *first = &sBatchObjects[p->last < 0 ? p->a : p->b];
++    s32 at;
++    if (p->last == 0) {
++        return NULL;
 +    }
++    if (p->last == 2 || (p->tie && ((late->obj->flags | first->obj->flags) & MAPOBJ_FLAG_DEPTH_BIAS))) {
++        return late->in ? late : first->in ? first : NULL; /* (only the order of the frame tells them apart) */
++    }
++    if (!late->in) {
++        return NULL;
++    }
++    at = first->in ? first->obj->blendMode : first->root != NULL ? first->root->blendMode : first->obj->blendMode; /* its pass */
++    return late->obj->blendMode < at || (late->obj->blendMode == at && !first->in) ? late : NULL;
++}
++
++/* How much nearer each part is drawn: one that lies on another in its plane, a step more than that one; one that is before
++ * another by little, no less than it. TRUE: one in a batch has to be elsewhere */
++static BOOL batchLifts(void) {
++    s32 i, turn;
++    BOOL again = TRUE, moved = FALSE;
 +    for (i = 0; i < sBatchObjectCount; i++) {
 +        sBatchObjects[i].lift = 0;
 +    }
-+    for (turn = 0; sLiftOn && again && turn < 12; turn++) {
++    for (turn = 0; again && turn < 12; turn++) {
 +        again = FALSE;
 +        for (i = 0; i < sPairCount; i++) {
-+            const s32 w = sPairOver[i] < 0;
-+            BatchObject *over = &sBatchObjects[sPairs[i][w]], *under = &sBatchObjects[sPairs[i][!w]];
-+            if (sPairOver[i] != 0 && over->lift <= under->lift) {
-+                over->lift = under->lift + 1;
-+                again = TRUE;
++            const BatchPair* p = &sPairs[i];
++            if (p->over == 1 || p->over == -1) {
++                BatchObject *over = &sBatchObjects[p->over > 0 ? p->a : p->b], *under = &sBatchObjects[p->over > 0 ? p->b : p->a];
++                const s32 least = under->lift + p->tie;
++                if (over->lift < least) {
++                    over->lift = (u8)least;
++                    again = TRUE;
++                }
 +            }
 +        }
 +    }
++    for (i = 0; sBatchCount != 0 && i < sPairCount; i++) {
++        BatchObject* early = batchEarly(&sPairs[i]);
++        if (early != NULL) {
++            early->moves++;
++            moved = TRUE;
++        }
++    }
++    for (i = 0; i < sBatchObjectCount; i++) {
++        if (sBatchObjects[i].in && sBatchObjects[i].level != sBatchObjects[i].lift) {
++            sBatchObjects[i].moves++; /* (one that turns with the camera time and again is left alone) */
++            moved = TRUE;
++        }
++    }
++    return moved;
 +}
 +static s32 mapLift(const MapObject* obj) {
 +    u16 at;
@@ -7131,55 +7264,88 @@ index 8171e3b4..610863c4 100644
 +}
 +
 +static void batchesApart(void);
-+/* the levels; what can't be drawn in its turn goes out */
++/* a level for each lift; what can't be drawn in its turn goes out */
 +static void batchLevels(void) {
-+    s32 i, turn;
 +    BOOL again = TRUE;
++    s32 i;
 +    for (i = 0; i < sBatchObjectCount; i++) {
-+        sBatchObjects[i].level = 0;
++        sBatchObjects[i].level = sBatchObjects[i].lift;
 +    }
-+    for (turn = 0; again && turn < 64; turn++) {
++    while (again) { /* (each turn but the last takes one out) */
 +        again = FALSE;
 +        for (i = 0; i < sPairCount; i++) {
-+            const s32 w = sPairOver[i] < 0;
-+            BatchObject *over = &sBatchObjects[sPairs[i][w]], *under = &sBatchObjects[sPairs[i][!w]];
-+            s32 at; /* the pass the one under is drawn in */
-+            if (!over->in && (sPairOver[i] != 0 || !under->in)) {
-+                continue;
-+            }
-+            at = under->in ? under->obj->blendMode : under->root != NULL ? under->root->blendMode : under->obj->blendMode;
-+            if (sPairOver[i] != 0 && over->obj->blendMode > at) {
-+                continue;
-+            }
-+            if (sPairOver[i] == 0) {
-+                over->in = under->in = 0;
-+                again = TRUE;
-+            } else if (over->obj->blendMode < at || !under->in || under->level >= 40) {
-+                over->in = 0;
-+                again = TRUE;
-+            } else if (over->level <= under->level) {
-+                over->level = under->level + 1;
++            BatchObject* early = batchEarly(&sPairs[i]);
++            if (early != NULL) {
++                early->in = 0;
 +                again = TRUE;
 +            }
 +        }
 +    }
-+    if (again) {
-+        batchesApart();
++}
++
++/* a part's box in the room, a little wider */
++static BOOL batchBox(const MapObject* obj, f32 lo[3], f32 hi[3]) {
++    const MapFileJoint* j = obj->joints;
++    const f32 c[3] = {(j->bboxMin.x + j->bboxMax.x) * 0.5f, (j->bboxMin.y + j->bboxMax.y) * 0.5f, (j->bboxMin.z + j->bboxMax.z) * 0.5f};
++    const f32 e[3] = {j->bboxMax.x - c[0], j->bboxMax.y - c[1], j->bboxMax.z - c[2]};
++    s32 i, k;
++    if (!(e[0] + e[1] + e[2] > 0.0f)) {
++        return FALSE;
++    }
++    for (i = 0; i < 3; i++) {
++        const f32* m = obj->modelWorldMtx[i];
++        f32 at = m[3], half = 3.0f;
++        for (k = 0; k < 3; k++) {
++            at += m[k] * c[k];
++            half += fabsf(m[k]) * e[k];
++        }
++        lo[i] = at - half, hi[i] = at + half;
++    }
++    return TRUE;
++}
++/* What is see-through leaves no depth: what its group draws after it covers it, even from behind (posters on a scrawled wall). */
++static void batchesLate(void) {
++    s32 i, k;
++    for (i = 0; i < sBatchObjectCount; i++) {
++        const BatchObject* o = &sBatchObjects[i];
++        f32 lo[3], hi[3], l[3], h[3];
++        if (o->root == NULL || o->obj->blendMode < 2 || (o->obj->flags & MAPOBJ_FLAG_DISABLE)) {
++            continue;
++        }
++        if (!batchBox(o->obj, lo, hi)) {
++            continue;
++        }
++        for (k = i + 1; k < sBatchObjectCount && sBatchObjects[k].obj < o->obj + 512; k++) {
++            BatchObject* n = &sBatchObjects[k];
++            if (n->root == o->root && n->obj->blendMode < 2 && !n->late &&
++                (!batchBox(n->obj, l, h) || (l[0] < hi[0] && lo[0] < h[0] && l[1] < hi[1] && lo[1] < h[1] && l[2] < hi[2] && lo[2] < h[2]))) {
++                n->late = 1;
++            }
++        }
 +    }
 +}
 +
 +static void batchesLook(void) { /* which parts lie on another */
 +    s32 i, j;
-+    sTriRoom = 65000;
-+    sTriCount = 0;
++    batchesLate();
++    sTris = NULL;
 +    sPairCount = 0;
 +    memset(sPairSeen, 0, sizeof sPairSeen);
-+    sTris = malloc((size_t)sTriRoom * (sizeof *sTris + sizeof *sTriKeys));
-+    sTriKeys = (BatchTriKey*)(sTris + sTriRoom);
-+    for (i = 0; sTris != NULL && i < sBatchObjectCount; i++) {
-+        if (batchOpaque(sBatchObjects[i].obj)) {
-+            batchObjectTris(i);
++    for (j = 0; j < 2; j++) { /* counted, and then kept */
++        sTriCount = 0;
++        for (i = 0; i < sBatchObjectCount; i++) {
++            if (batchOpaque(sBatchObjects[i].obj)) {
++                batchObjectTris(i);
++            }
 +        }
++        if (j == 1) {
++            break;
++        }
++        sTriRoom = sTriCount + 1;
++        if (sTriCount > 65000 || (sTris = malloc((size_t)sTriRoom * (sizeof *sTris + sizeof *sTriKeys))) == NULL) {
++            break;
++        }
++        sTriKeys = (BatchTriKey*)(sTris + sTriRoom);
 +    }
 +    if (sTris == NULL || sTriCount >= sTriRoom) {
 +        for (i = 0; i < sBatchObjectCount; i++) {
@@ -7192,26 +7358,28 @@ index 8171e3b4..610863c4 100644
 +    for (i = 0; i < sTriCount; i++) {
 +        const BatchTriKey* k = &sTriKeys[i];
 +        const BatchTri* x = &sTris[k->tri];
-+        f32 hi = x->at[0][0] > x->at[1][0] ? x->at[0][0] : x->at[1][0];
++        const s32 axis = fabsf(x->plane[0]) >= fabsf(x->plane[1]) && fabsf(x->plane[0]) >= fabsf(x->plane[2]) ? 1 : 0; /* (batchTri) */
++        f32 hi = x->v[0][axis] > x->v[1][axis] ? x->v[0][axis] : x->v[1][axis];
 +        BatchObject* a = &sBatchObjects[x->obj];
-+        hi = x->at[2][0] > hi ? x->at[2][0] : hi;
++        hi = x->v[2][axis] > hi ? x->v[2][axis] : hi;
 +        for (j = i + 1; j < sTriCount && sTriKeys[j].key == k->key && sTriKeys[j].lo < hi - 0.05f; j++) {
 +            const BatchTri* y = &sTris[sTriKeys[j].tri];
 +            BatchObject* b = &sBatchObjects[y->obj];
-+            if (a == b || (i > 0 && sPairCount > 0 && sPairs[sPairCount - 1][0] == x->obj && sPairs[sPairCount - 1][1] == y->obj) ||
-+                (x->back != y->back && a->obj->joints->drawMode->cullMode < 2 && b->obj->joints->drawMode->cullMode < 2) ||
++            if (a == b ||
 +                (a->obj->blendMode != b->obj->blendMode && !((a->obj->flags | b->obj->flags) & MAPOBJ_FLAG_IN_GROUP)) ||
++                (x->back != y->back && a->obj->joints->drawMode->cullMode < 2 && b->obj->joints->drawMode->cullMode < 2) ||
 +                ((a->obj->flags & b->obj->flags & MAPOBJ_FLAG_DEPTH_BIAS) && a->bias != b->bias) || !batchTrisCross(x, y)) {
 +                continue;
 +            }
-+            if (batchPair(x->obj, y->obj) && sPairCount < BATCH_PAIRS) {
-+                sPairs[sPairCount][0] = x->obj;
-+                sPairs[sPairCount++][1] = y->obj;
-+            }
++            batchPair(x, y);
 +        }
 +    }
 +    free(sTris);
-+    printf("[mesh] %d parts of the map, %d triangles, %d parts on another\n", (int)sBatchObjectCount, (int)sTriCount, (int)sPairCount);
++    for (i = j = 0; i < sPairCount; i++) {
++        j += sPairs[i].tie;
++    }
++    printf("[mesh] %d parts of the map, %d triangles, %d places where one lies on another, %d where one is just before\n", (int)sBatchObjectCount,
++           (int)sTriCount, (int)j, (int)(sPairCount - j));
 +}
 +
 +static void batchesApart(void) {
@@ -7314,7 +7482,7 @@ index 8171e3b4..610863c4 100644
 +    current_mp = obj;
 +    if (obj->flags & MAPOBJ_FLAG_DEPTH_BIAS) {
 +        depth = rememberDepth(camera, 0.01f * p->o->bias);
-+    } else if (sLiftOn) {
++    } else {
 +        depth = liftDepth(b->level);
 +    }
 +    if (rememberable(obj) && (b->merged || b->count == 1)) {
@@ -7408,10 +7576,10 @@ index 8171e3b4..610863c4 100644
 +            on = sBatchObjects != NULL && sParts != NULL;
 +        }
 +    }
++    sBatchFrame++;
 +    if (!on) {
 +        return;
 +    }
-+    sBatchFrame++;
 +    if (sBatchGen != gPortGxMapGen) { /* another room */
 +        sBatchGen = gPortGxMapGen;
 +        sBatchObjectCount = sBatchCount = 0;
@@ -7480,14 +7648,17 @@ index 8171e3b4..610863c4 100644
 +            ok = FALSE;
 +        }
 +    }
-+    if (sPairCount != 0 && sBatchFrame % 4 == 0) { /* (a room's camera follows Mario; standing, nothing turns) */
++    static int every;
++    if (every == 0) {
++        every = getenv("TTYD_OLD_TURN") != NULL ? 16 : 1;
++    }
++    if (sPairCount != 0 && sBatchFrame % every == 0) { /* (a room's camera follows Mario; standing, nothing turns) */
 +        static Mtx last;
 +        if (memcmp(last, camGetPtr(CAMERA_3D)->view, sizeof last) != 0) {
 +            memcpy(last, camGetPtr(CAMERA_3D)->view, sizeof last);
-+            if (batchesOver() && sBatchCount != 0) {
++            if (batchesOver() && batchLifts() && sBatchCount != 0) {
 +                ok = FALSE;
 +            }
-+            batchLifts();
 +        }
 +    }
 +    if (!ok) {
@@ -7520,7 +7691,7 @@ index 8171e3b4..610863c4 100644
  /**
   * Per-frame map draw from mariost: recalculates the object matrices, skips hidden, empty,
   * group-member and fully transparent objects and those whose bounding box is out of view,
-@@ -2924,13 +4263,56 @@ void mapDisp(void) {
+@@ -2924,13 +4432,56 @@ void mapDisp(void) {
      }
  #endif
      entry = wp->entries;
@@ -7577,7 +7748,7 @@ index 8171e3b4..610863c4 100644
              if (obj->flags & MAPOBJ_FLAG_DISABLE)
                  continue;
              if ((obj->flags & MAPOBJ_FLAG_HIDE) && !(obj->flags & MAPOBJ_FLAG_OFFSCREEN))
-@@ -2951,10 +4333,20 @@ void mapDisp(void) {
+@@ -2951,10 +4502,20 @@ void mapDisp(void) {
                  continue;
              if (!(obj->flags & MAPOBJ_FLAG_NO_BLEND2) && (entry->flags & MAPENT_FLAG_BLEND2) && entry->blend2.a == 0)
                  continue;
@@ -7598,7 +7769,7 @@ index 8171e3b4..610863c4 100644
                  // the eight bounding-box corners, unrolled: the first one inside the view skips to `vis`
                  v.x = joint->bboxMax.x;
                  v.y = joint->bboxMax.y;
-@@ -3014,6 +4406,7 @@ void mapDisp(void) {
+@@ -3014,6 +4575,7 @@ void mapDisp(void) {
                  PSMTX44MultVec(camera->projection, &v, &v);
                  if (MAP_CLIP_IN(v))
                      goto vis;
@@ -7606,7 +7777,7 @@ index 8171e3b4..610863c4 100644
  #ifdef TARGET_PC
                  /* split screen: what the other players' view sees is drawn too (port/split_screen.h) */
                  if (portSplitScreenSeesBox(mtx, &joint->bboxMin, &joint->bboxMax))
-@@ -3063,7 +4456,7 @@ void mapDisp(void) {
+@@ -3063,7 +4625,7 @@ void mapDisp(void) {
  #ifdef TARGET_PC
      portRemakeMapDisp(); /* Remake maps: the remake room, when it stands in for this one */
  #endif
@@ -7615,7 +7786,7 @@ index 8171e3b4..610863c4 100644
      portWideMapDrawn(); /* widescreen: the bars per camera angle (port/src/aurora/widescreen_aurora.c) */
  #endif
  }
-@@ -4148,7 +5541,11 @@ static void mapSetMaterial(MapObject* obj, void* material) {
+@@ -4148,7 +5710,11 @@ static void mapSetMaterial(MapObject* obj, void* material) {
      for (i = mat->samplerCount - 1; i >= 0; i--) {
          sampler = mat->samplers[i];
          wp = mapGetWork();
@@ -7627,7 +7798,7 @@ index 8171e3b4..610863c4 100644
          desc = TEXGet(wp->entries[obj->groupIndex].tpl, k);
          if (desc->textureHeader->minLOD == desc->textureHeader->maxLOD) {
              mip = GX_FALSE;
-@@ -4159,6 +5556,9 @@ static void mapSetMaterial(MapObject* obj, void* material) {
+@@ -4159,6 +5725,9 @@ static void mapSetMaterial(MapObject* obj, void* material) {
                       (GXTexWrapMode)texwrap_tbl[sampler->wrapS], (GXTexWrapMode)texwrap_tbl[sampler->wrapT],
                       mip);
          GXInitTexObjLOD(&texObj, GX_LINEAR, GX_LINEAR, desc->textureHeader->minLOD, desc->textureHeader->maxLOD, desc->textureHeader->LODBias, GX_FALSE, desc->textureHeader->edgeLODEnable, GX_ANISO_1);
@@ -7637,7 +7808,7 @@ index 8171e3b4..610863c4 100644
          GXLoadTexObj(&texObj, (GXTexMapID)texIdx);
          texIdx++;
      }
-@@ -4412,6 +5812,10 @@ static void mapSetPolygon(MapObject* obj, MapFileMesh* mesh) {
+@@ -4412,6 +5981,10 @@ static void mapSetPolygon(MapObject* obj, MapFileMesh* mesh) {
              GXSetVtxAttrFmt(GX_VTXFMT0, GX_VA_TEX0 + i, GX_TEX_ST, GX_S16, (u8)wp->entries[obj->groupIndex].vcdTable->texFrac[i]);
              GXSetArray(GX_VA_TEX0 + i, mesh->vcdTable->texCoords[i]->data, 4);
          }
@@ -7648,7 +7819,7 @@ index 8171e3b4..610863c4 100644
          for (i = 0; i < mesh->displayListCount; i++) {
              GXCallDisplayList((void*)mesh->displayLists.packedLists[i].offset, mesh->displayLists.packedLists[i].size);
          }
-@@ -4524,6 +5928,21 @@ MapFileJoint* mapSearchDmdJoint(MapFileJoint* joint, const char* name) {
+@@ -4524,6 +6097,21 @@ MapFileJoint* mapSearchDmdJoint(MapFileJoint* joint, const char* name) {
      return mapSearchDmdJointSub2(joint, name, "|");
  }
  
@@ -7670,7 +7841,7 @@ index 8171e3b4..610863c4 100644
  /**
   * The map object of the active group whose joint is called name, or NULL;
   * the lookup behind the map object script helpers.
-@@ -4534,20 +5953,58 @@ MapObject* mapGetMapObj(const char* name) { // 1:1
+@@ -4534,20 +6122,58 @@ MapObject* mapGetMapObj(const char* name) { // 1:1
      int j;
      int i;
      MapObject* object;
@@ -7729,7 +7900,7 @@ index 8171e3b4..610863c4 100644
      return 0;
  }
  
-@@ -4568,9 +6025,11 @@ void mapObjFlagOn(const char* name, u32 flags) {
+@@ -4568,9 +6194,11 @@ void mapObjFlagOn(const char* name, u32 flags) {
      }
  #if VERSION <= VERSION_DEMO_JP
      obj->flags |= flags;
@@ -7741,7 +7912,7 @@ index 8171e3b4..610863c4 100644
      }
  #endif
  }
-@@ -4597,9 +6056,11 @@ void mapObjFlagOff(const char* name, u32 flags) {
+@@ -4597,9 +6225,11 @@ void mapObjFlagOff(const char* name, u32 flags) {
  static void mapFlgOn(MapObject* obj, u32 flags, BOOL doNext) {
  #if VERSION <= VERSION_DEMO_JP
      obj->flags |= flags;
@@ -7753,7 +7924,7 @@ index 8171e3b4..610863c4 100644
      }
  #endif
      if (obj->child) {
-@@ -4750,6 +6211,9 @@ void mapObjRotate(const char* name, f32 x, f32 y, f32 z) {
+@@ -4750,6 +6380,9 @@ void mapObjRotate(const char* name, f32 x, f32 y, f32 z) {
              MTXConcat(obj->transformMtx, rotX, obj->transformMtx);
          }
          obj->flags |= MAPOBJ_FLAG_TRANSFORM_MTX;
@@ -7763,7 +7934,7 @@ index 8171e3b4..610863c4 100644
          obj->flags |= MAPOBJ_FLAG_MTX_DIRTY;
      }
  }
-@@ -4769,6 +6233,9 @@ void mapObjTranslate(const char* name, f32 x, f32 y, f32 z) {
+@@ -4769,6 +6402,9 @@ void mapObjTranslate(const char* name, f32 x, f32 y, f32 z) {
          MTXTrans(trans, x / 10.0f, y / 10.0f, z / 10.0f);
          MTXConcat(obj->transformMtx, trans, obj->transformMtx);
          obj->flags |= MAPOBJ_FLAG_TRANSFORM_MTX;
@@ -7773,7 +7944,7 @@ index 8171e3b4..610863c4 100644
          obj->flags |= MAPOBJ_FLAG_MTX_DIRTY;
      }
  }
-@@ -4788,6 +6255,9 @@ void mapObjScale(const char* name, f32 x, f32 y, f32 z) {
+@@ -4788,6 +6424,9 @@ void mapObjScale(const char* name, f32 x, f32 y, f32 z) {
          MTXScale(scale, x, y, z);
          MTXConcat(obj->transformMtx, scale, obj->transformMtx);
          obj->flags |= MAPOBJ_FLAG_TRANSFORM_MTX;
@@ -8687,7 +8858,7 @@ index 2bfed38d..dd246275 100644
          }
      }
 diff --git a/src/effect/n64/eff_confetti_n64.c b/src/effect/n64/eff_confetti_n64.c
-index c999b084..1a63cd53 100644
+index c999b084..adffa497 100644
 --- a/src/effect/n64/eff_confetti_n64.c
 +++ b/src/effect/n64/eff_confetti_n64.c
 @@ -1,4 +1,5 @@
@@ -8696,7 +8867,22 @@ index c999b084..1a63cd53 100644
  #include "eff/eff_n64.h"
  #include "eff/n64/eff_confetti_n64.h"
  #include "driver/camdrv.h"
-@@ -322,6 +323,63 @@ static void effConfettiDisp(CameraId cameraId, EffectEntry* effect) {
+@@ -23,6 +24,14 @@ typedef struct EffConfettiN64Work {
+     s32 camId;    // 0x34
+ } EffConfettiN64Work;
+ 
++#ifdef TTYD_GX_AURORA
++#include <string.h>
++int GXTtydPartOk(void); /* (extdrv.c) */
++int GXTtydPartRefused(unsigned slot);
++u32* GXTtydPartBegin(const f32* pos, const void* texObj, const f32* tex, u32 slot);
++void GXTtydPartFlags(u32 flags);
++void GXTtydPartEnd(u32 nv, u32 ni, const u16* idx);
++#endif
+ static void effConfettiMain(EffectEntry* effect);
+ static void effConfettiDisp(CameraId cameraId, EffectEntry* effect);
+ 
+@@ -322,6 +331,106 @@ static void effConfettiDisp(CameraId cameraId, EffectEntry* effect) {
      GXSetTevAlphaIn(GX_TEVSTAGE0, GX_CA_ZERO, GX_CA_A0, GX_CA_TEXA, GX_CA_ZERO);
      GXSetNumTexGens(1);
      GXSetTexCoordGen2(GX_TEXCOORD0, GX_TG_MTX2x4, GX_TG_TEX0, GX_TEXMTX0, GX_FALSE, GX_PTIDENTITY);
@@ -8722,6 +8908,49 @@ index c999b084..1a63cd53 100644
 +            GXSetTevAlphaIn(GX_TEVSTAGE0, GX_CA_ZERO, GX_CA_RASA, GX_CA_TEXA, GX_CA_ZERO);
 +            GXSetTevColor(GX_TEVREG1, (GXColor){0x3C, 0x3C, 0x3C, 0});
 +            GXSetTexCoordGen2(GX_TEXCOORD0, GX_TG_MTX2x4, GX_TG_TEX0, GX_IDENTITY, GX_FALSE, GX_PTIDENTITY);
++            if (GXTtydPartOk() && !GXTtydPartRefused(62)) { /* (extdrv.c's place) */
++                /* (not corner by corner through GX either: each cost the console some 4 us, and a shower has 3200) */
++                static u16 idx[64 * 4 * 6];
++                u32* o = NULL;
++                s32 n = 0, v;
++                if (idx[1] == 0) {
++                    for (v = 0; v < 64 * 4; v++) {
++                        const u16 q[6] = {(u16)(v * 4), (u16)(v * 4 + 1), (u16)(v * 4 + 2), (u16)(v * 4), (u16)(v * 4 + 2), (u16)(v * 4 + 3)};
++                        memcpy(&idx[v * 6], q, sizeof q);
++                    }
++                }
++                for (i = 0; i < count; i++, w++) {
++                    u32 rgba;
++                    if (w->delay > 0) {
++                        continue;
++                    }
++                    if (o == NULL) {
++                        o = GXTtydPartBegin(&mtx[0][0], NULL, NULL, 62);
++                        GXTtydPartFlags(4); /* the texture GX has */
++                        n = 0;
++                    }
++                    col = &color_table[(i % 12) * 3];
++                    rgba = (u32)col[0] << 24 | (u32)col[1] << 16 | (u32)col[2] << 8 | (u8)alpha;
++                    off = ((i + anm_seq[(anm >> 1) % 6]) & 0xF) << 6;
++                    for (v = 0; v < corners; v++, o += 9) {
++                        const effN64Vtx* c = &shape[v];
++                        const f32 at[5] = {w->position.x + c->x, w->position.y + c->y, w->position.z + c->z, c->s * (0.0625f / 32.0f),
++                                           (c->t * (1.0f / 32.0f) + off) * 0.00390625f};
++                        memcpy(o, at, sizeof at);
++                        o[5] = rgba;
++                        o[6] = o[7] = o[8] = 0;
++                    }
++                    n += corners;
++                    if (n + corners > 64 * 16) {
++                        GXTtydPartEnd((u32)n, (u32)n / 4 * 6, idx);
++                        o = NULL;
++                    }
++                }
++                if (o != NULL) {
++                    GXTtydPartEnd((u32)n, (u32)n / 4 * 6, idx);
++                }
++                return;
++            }
 +            GXLoadPosMtxImm(mtx, 0);
 +            GXSetCurrentMtx(0);
 +            GXClearVtxDesc();
