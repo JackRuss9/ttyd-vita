@@ -3236,7 +3236,7 @@ index 74fe7e7e..b055aa67 100644
      if (work->stylishCurFrame <= 1 && work->stylishEarlyFrames > 0) {
          for (i = 0; i < work->stylishEarlyFrames; ++i) {
 diff --git a/src/battle/battle_audience.c b/src/battle/battle_audience.c
-index bf2895ae..ac0fba16 100644
+index bf2895ae..6cd3a8bf 100644
 --- a/src/battle/battle_audience.c
 +++ b/src/battle/battle_audience.c
 @@ -2664,7 +2664,7 @@ static void BattleAudienceAnimProcess(void) {
@@ -3248,6 +3248,25 @@ index bf2895ae..ac0fba16 100644
  #define AUD_POS(x, y, z)            \
      do {                            \
          f32 _x = (x);               \
+@@ -2841,12 +2841,12 @@ static void BattleAudienceDispAudience(CameraId camId, void* param) {
+             a1 = m->rotation.y * k;
+             a2 = m->rotation.z * k;
+         }
+-        sx = sin(a0);
+-        cx = cos(a0);
+-        sy = sin(a1);
+-        cy = cos(a1);
+-        sz = sin(a2);
+-        cz = cos(a2);
++        sx = a0 == 0.0f ? 0.0f : sin(a0); /* (most sit straight) */
++        cx = a0 == 0.0f ? 1.0f : cos(a0);
++        sy = a1 == 0.0f ? 0.0f : sin(a1);
++        cy = a1 == 0.0f ? 1.0f : cos(a1);
++        sz = a2 == 0.0f ? 0.0f : sin(a2);
++        cz = a2 == 0.0f ? 1.0f : cos(a2);
+         t0 = sx * sy;
+         t1 = sx * cy;
+         rot[0][0] = cy * cz - t0 * sz;
 diff --git a/src/battle/battle_break_slot.c b/src/battle/battle_break_slot.c
 index 9fa6a40a..806c5ddb 100644
 --- a/src/battle/battle_break_slot.c
@@ -6024,7 +6043,7 @@ index 7937ac3c..462ebff7 100644
  					 * pixels); the kept capture samples the same texture */
  					GXAliasCopyTex(buf->address, sh->data->address);
 diff --git a/src/driver/mapdrv.c b/src/driver/mapdrv.c
-index 8171e3b4..ca712d39 100644
+index 8171e3b4..bf6d8d27 100644
 --- a/src/driver/mapdrv.c
 +++ b/src/driver/mapdrv.c
 @@ -1,6 +1,9 @@
@@ -6854,7 +6873,7 @@ index 8171e3b4..ca712d39 100644
      GXReadBoundingBox(&obj->screenRect[0], &obj->screenRect[1], &obj->screenRect[2], &obj->screenRect[3]);
  }
  
-@@ -2897,6 +3514,915 @@ static inline BOOL mapClipTest(Vec* v) {
+@@ -2897,6 +3514,1122 @@ static inline BOOL mapClipTest(Vec* v) {
  /* PC widescreen: WIDE_X widens the horizontal limit to the 16:9 view's edge */
  #define MAP_CLIP_IN(v) ((v).z > -1.0f && (v).z < 0.0f && (v).x >= -WIDE_X(1.0f) && (v).x <= WIDE_X(1.0f) && (v).y >= -1.0f && (v).y <= 1.0f)
  
@@ -6900,7 +6919,8 @@ index 8171e3b4..ca712d39 100644
 +#define BATCH_WAIT 60
 +BOOL portGxMerge(const void* key, const MapFileMesh* const* meshes, const Mtx* const* places, s32 count);
 +void portGxMerged(const void* key);
-+void portGxUnmerge(void);
++void portGxUnmerge(const void* const* keys, s32 count);
++void portGxMeshReady(const MapFileMesh* mesh);
 +typedef struct {
 +    MapObject* obj;
 +    MapObject* root; /* of its group, or NULL */
@@ -6918,22 +6938,38 @@ index 8171e3b4..ca712d39 100644
 +    unsigned ordered; /* the frame its place in it was looked at */
 +    f32 order;
 +    u8 level;  /* it lies on parts of the levels below, in one plane, and is the one seen: drawn after them */
++    u8 planIn, planLevel; /* the same two in the batches being made */
++    u32 markOf; /* the flags its marks were made with, and one */
++    u32 marks[8];
 +} BatchObject;
-+typedef struct {
-+    s32 first, count; /* in sParts */
-+    s32 mode, level;
-+    BOOL merged;
-+} MapBatch;
 +typedef struct {
 +    BatchObject* o;
 +    s32 part, batch;
 +    u32 mark; /* the same for two that are alike (batchMark) */
 +} BatchPart;
++typedef struct {
++    s32 count, mode, level;
++    s32 slot;  /* its place in sBatches: its draw's name, whatever it holds */
++    u32 id;    /* another each time */
++    BOOL merged, ready;
++    u8 live;   /* drawn now */
++    u8 plan;   /* one of those being made */
++    BatchPart parts[1];
++} MapBatch;
 +static BatchObject* sBatchObjects;
 +static s32 sBatchObjectCount;
-+static BatchPart* sParts;
-+static MapBatch* sBatches[32]; /* (each making's own: its places are the merged meshes' names until the room goes) */
-+static s32 sBatchCount, sBatchMakings;
++/* Each batch has its own name and its own mesh. When a part moves, or the camera changes which of two is seen, only the batches it
++ * is in go (their parts are drawn one by one meanwhile); the new ones are made a few each frame, out of sight, and all change
++ * places at once. (They were all let go and made again, at once, 32 times in a room at most: from then on it had none.) */
++#define BATCH_SLOTS 512
++static MapBatch* sBatches[BATCH_SLOTS];
++static s32 sBatchCount, sBatchSlots; /* drawn now; the slots in use are below */
++static u32 sBatchId;
++static BOOL sBatchPlan;
++static const void* sBatchOld[BATCH_SLOTS]; /* meshes no longer drawn: let go once the renderer is past them */
++static s32 sBatchOldCount;
++static unsigned sBatchOldFrame;
++static s32 sBatchGroup;
 +static unsigned sBatchGen, sBatchFrame, sBatchWait;
 +unsigned int gMapBatches[4]; /* batches drawn, the parts in them, batches of one mesh, makings (the log) */
 +
@@ -7319,12 +7355,14 @@ index 8171e3b4..ca712d39 100644
 +        BatchObject* early = batchEarly(&sPairs[i]);
 +        if (early != NULL) {
 +            early->moves++;
++            early->in = 0;
 +            moved = TRUE;
 +        }
 +    }
-+    for (i = 0; i < sBatchObjectCount; i++) {
++    for (i = 0; sBatchCount != 0 && i < sBatchObjectCount; i++) {
 +        if (sBatchObjects[i].in && sBatchObjects[i].level != sBatchObjects[i].lift) {
 +            sBatchObjects[i].moves++; /* (one that turns with the camera time and again is left alone) */
++            sBatchObjects[i].in = 0;
 +            moved = TRUE;
 +        }
 +    }
@@ -7336,7 +7374,6 @@ index 8171e3b4..ca712d39 100644
 +    return at < sBatchObjectCount && sBatchObjects[at].obj == obj ? sBatchObjects[at].lift : 0;
 +}
 +
-+static void batchesApart(void);
 +/* a level for each lift; what can't be drawn in its turn goes out */
 +static void batchLevels(void) {
 +    BOOL again = TRUE;
@@ -7455,29 +7492,83 @@ index 8171e3b4..ca712d39 100644
 +           (int)sTriCount, (int)j, (int)(sPairCount - j));
 +}
 +
-+static void batchesApart(void) {
-+    s32 i;
-+    for (i = 0; i < sBatchObjectCount; i++) {
-+        sBatchObjects[i].in = 0;
-+    }
-+    sBatchCount = 0;
++/* each merged mesh's name for the renderer: apart from each other as lists are, for its tables */
++static const void* batchKey(const MapBatch* b) {
++    static const char keys[1024][32];
++    return keys[b->id & 1023];
 +}
 +
-+static void batchesMake(void) {
++static void batchFree(s32 slot) {
++    MapBatch* b = sBatches[slot];
++    if (b->merged && sBatchOldCount < BATCH_SLOTS) {
++        sBatchOld[sBatchOldCount++] = batchKey(b);
++        sBatchOldFrame = sBatchFrame;
++    }
++    sBatchCount -= b->live;
++    free(b);
++    sBatches[slot] = NULL;
++}
++
++/* the batches with a part that is out go, and whatever can't stay without them */
++static void batchesCut(void) {
++    BOOL again = TRUE;
++    s32 i, k;
++    while (again) {
++        again = FALSE;
++        for (i = 0; i < sBatchSlots; i++) {
++            MapBatch* b = sBatches[i];
++            if (b == NULL || !b->live) {
++                continue;
++            }
++            for (k = 0; k < b->count && b->parts[k].o->in; k++) {
++            }
++            if (k < b->count) {
++                for (k = 0; k < b->count; k++) {
++                    b->parts[k].o->in = 0;
++                }
++                if (b->plan) { /* (one that was to stay) */
++                    sBatchPlan = FALSE;
++                }
++                batchFree(i);
++                again = TRUE;
++            }
++        }
++        for (i = 0; again && i < sPairCount; i++) {
++            BatchObject* early = batchEarly(&sPairs[i]);
++            if (early != NULL) {
++                early->in = 0;
++            }
++        }
++    }
++}
++
++static void batchesDropPlan(void) {
++    s32 i;
++    for (i = 0; i < sBatchSlots; i++) {
++        if (sBatches[i] != NULL && sBatches[i]->live) {
++            sBatches[i]->plan = 0;
++        } else if (sBatches[i] != NULL) {
++            batchFree(i);
++        }
++    }
++    sBatchPlan = FALSE;
++}
++
++/* which there should be: those there are already are kept */
++static void batchesPlan(void) {
 +    static BatchPart sorted[BATCH_OBJECTS];
-+    static const MapFileMesh* meshes[512];
-+    static const Mtx* places[512];
-+    s32 i, j, n = 0, out = 0, with;
-+    MapBatch* b;
-+    batchesApart();
++    static u8 in[BATCH_OBJECTS], level[BATCH_OBJECTS];
++    s32 i, j, k, n = 0, out = 0, with, count = sBatchCount;
++    batchesDropPlan();
++    for (i = 0; i < sBatchObjectCount; i++) {
++        BatchObject* o = &sBatchObjects[i];
++        in[i] = o->in;
++        level[i] = o->level;
++        o->in = 0;
++    }
++    sBatchCount = 0; /* (nothing is in any: batchLifts only looks) */
 +    batchesOver();
 +    batchLifts();
-+    if (sBatchMakings >= (s32)(sizeof sBatches / sizeof sBatches[0])) {
-+        return;
-+    }
-+    if (sBatchMakings != 0) {
-+        portGxUnmerge();
-+    }
 +    for (i = 0; i < sBatchObjectCount; i++) {
 +        BatchObject* o = &sBatchObjects[i];
 +        if (o->moves < 3 && o->still >= BATCH_WAIT / 2 && batchable(o) && n + o->obj->joints->partCount <= BATCH_OBJECTS) {
@@ -7491,9 +7582,18 @@ index 8171e3b4..ca712d39 100644
 +    }
 +    batchLevels();
 +    for (i = 0; i < n; i++) {
-+        sorted[i].mark = batchMark(&sorted[i]);
++        BatchObject* o = sorted[i].o;
++        if (o->markOf != (o->obj->flags | 1u << 31)) {
++            for (j = 0; j < o->obj->joints->partCount; j++) {
++                BatchPart x = {o, j, 0, 0};
++                o->marks[j] = batchMark(&x);
++            }
++            o->markOf = o->obj->flags | 1u << 31;
++        }
++        sorted[i].mark = o->marks[sorted[i].part] ^ (u32)o->level << 24;
 +    }
 +    for (i = 0; i < n; i++) {
++        MapBatch* b;
 +        if (!sorted[i].o->in || sorted[i].batch >= 0) {
 +            continue;
 +        }
@@ -7505,32 +7605,132 @@ index 8171e3b4..ca712d39 100644
 +                with++;
 +            }
 +        }
-+        out++;
-+    }
-+    if (out == 0 || (b = calloc((size_t)out, sizeof *b)) == NULL) {
-+        batchesApart();
-+        return;
-+    }
-+    sBatches[sBatchMakings++] = b;
-+    sBatchCount = out;
-+    for (i = 0, j = 0; i < out; i++) {
-+        s32 k, count;
-+        b[i].first = j;
-+        for (k = 0; k < n; k++) {
-+            if (sorted[k].o->in && sorted[k].batch == i) {
-+                sParts[j++] = sorted[k];
++        for (k = 0; k < sBatchSlots; k++) { /* there is one with those very parts */
++            s32 at = 0;
++            b = sBatches[k];
++            if (b == NULL || !b->live || b->plan || b->count != with || b->level != sorted[i].o->level || b->parts[0].o != sorted[i].o ||
++                b->parts[0].part != sorted[i].part) {
++                continue;
++            }
++            for (j = i; j < n && at < with; j++) {
++                if (sorted[j].batch == out) {
++                    if (b->parts[at].o != sorted[j].o || b->parts[at].part != sorted[j].part) {
++                        break;
++                    }
++                    at++;
++                }
++            }
++            if (at == with) {
++                b->plan = 1;
++                break;
 +            }
 +        }
-+        b[i].count = count = j - b[i].first;
-+        b[i].mode = sParts[b[i].first].o->obj->blendMode;
-+        for (k = 0; k < count; k++) {
-+            const BatchPart* p = &sParts[b[i].first + k];
-+            meshes[k] = p->o->obj->joints->parts[p->part].mesh;
-+            places[k] = &p->o->at;
++        if (k == sBatchSlots) {
++            for (k = 0; k < sBatchSlots && sBatches[k] != NULL; k++) {
++            }
++            if (k == BATCH_SLOTS || (b = calloc(1, sizeof *b + (size_t)with * sizeof(BatchPart))) == NULL) {
++                for (j = i; j < n; j++) { /* (no room for more: its parts, as always) */
++                    if (sorted[j].batch == out) {
++                        sorted[j].o->in = 0;
++                    }
++                }
++                sBatchPlan = TRUE; /* (told below) */
++                continue;
++            }
++            sBatchSlots = k == sBatchSlots ? k + 1 : sBatchSlots;
++            sBatches[k] = b;
++            b->slot = k;
++            b->id = ++sBatchId;
++            b->plan = 1;
++            b->level = sorted[i].o->level;
++            b->mode = sorted[i].o->obj->blendMode;
++            for (j = i; j < n; j++) {
++                if (sorted[j].batch == out) {
++                    b->parts[b->count++] = sorted[j];
++                }
++            }
 +        }
-+        b[i].level = sParts[b[i].first].o->level;
-+        b[i].merged = portGxMerge(&b[i], meshes, places, count);
++        out++;
 +    }
++    for (i = 0; i < sBatchObjectCount; i++) {
++        BatchObject* o = &sBatchObjects[i];
++        o->planIn = o->in;
++        o->planLevel = o->level;
++        o->in = in[i];
++        o->level = level[i];
++    }
++    sBatchCount = count;
++    if (sBatchPlan) { /* (one was left out, and what lies on it with it: none of them, then) */
++        batchesDropPlan();
++        return;
++    }
++    sBatchPlan = TRUE;
++}
++
++/* the new ones made, for a while each frame; and once they are all, they take their places. FALSE: things are no longer as planned */
++static BOOL batchesTurn(void) {
++    static const MapFileMesh* meshes[512];
++    static const Mtx* places[512];
++    const OSTime from = OSGetTime();
++    s32 i, k, parts = 0, fresh = 0, out = 0;
++    for (i = 0; i < sBatchSlots; i++) {
++        MapBatch* b = sBatches[i];
++        if (b == NULL || !b->plan || b->live || b->ready) {
++            continue;
++        }
++        if (b->count > 1) {
++            for (k = 0; k < b->count; k++) {
++                const BatchPart* p = &b->parts[k];
++                meshes[k] = p->o->obj->joints->parts[p->part].mesh;
++                places[k] = &p->o->at;
++            }
++            b->merged = portGxMerge(batchKey(b), meshes, places, b->count);
++        }
++        b->ready = TRUE;
++        if (OSTicksToMicroseconds(OSGetTime() - from) > 1000) {
++            return TRUE;
++        }
++    }
++    for (i = 0; i < sBatchObjectCount; i++) {
++        const BatchObject* o = &sBatchObjects[i];
++        if (o->planIn && (o->planLevel != o->lift || o->still < BATCH_WAIT / 2 || !batchable(o))) {
++            batchesDropPlan();
++            return FALSE;
++        }
++    }
++    for (i = 0; i < sBatchObjectCount; i++) {
++        BatchObject* o = &sBatchObjects[i];
++        const u8 in = o->in, level = o->level;
++        o->in = o->planIn, o->level = o->planLevel;
++        o->planIn = in, o->planLevel = level;
++    }
++    for (i = 0; i < sPairCount && batchEarly(&sPairs[i]) == NULL; i++) {
++    }
++    if (i < sPairCount) { /* (another is drawn last by now) */
++        for (i = 0; i < sBatchObjectCount; i++) {
++            sBatchObjects[i].in = sBatchObjects[i].planIn;
++            sBatchObjects[i].level = sBatchObjects[i].planLevel;
++        }
++        batchesDropPlan();
++        return FALSE;
++    }
++    for (i = 0; i < sBatchSlots; i++) {
++        MapBatch* b = sBatches[i];
++        if (b == NULL) {
++            continue;
++        }
++        if (!b->plan) {
++            batchFree(i);
++            continue;
++        }
++        fresh += !b->live;
++        sBatchCount += !b->live;
++        b->live = 1;
++        b->plan = 0;
++        parts += b->count;
++        out++;
++    }
++    sBatchPlan = FALSE;
 +    gMapBatches[3]++;
 +    {
 +        s32 moving = 0, other = 0;
@@ -7539,14 +7739,17 @@ index 8171e3b4..ca712d39 100644
 +            moving += o->still < BATCH_WAIT / 2;
 +            other += o->still >= BATCH_WAIT / 2 && !batchable(o);
 +        }
-+        printf("[mesh] %d parts of the map in %d batches; %d moving, %d of another kind\n", (int)j, (int)out, (int)moving, (int)other);
++        if (fresh != 0) {
++            printf("[mesh] %d parts of the map in %d batches (%d new); %d moving, %d of another kind\n", (int)parts, (int)out, (int)fresh, (int)moving, (int)other);
++        }
 +    }
++    return TRUE;
 +}
 +
 +static void mapDispBatch(CameraId cam, void* param) {
 +    const MapBatch* b = param;
 +    CameraEntry* camera = camGetPtr(cam);
-+    const BatchPart* p = &sParts[b->first];
++    const BatchPart* p = &b->parts[0];
 +    MapObject* obj = p->o->obj;
 +    MapFileMesh* mesh = obj->joints->parts[p->part].mesh;
 +    MapMaterial* material = obj->joints->parts[p->part].material;
@@ -7563,10 +7766,9 @@ index 8171e3b4..ca712d39 100644
 +    }
 +    if (rememberable(obj) && (b->merged || b->count == 1)) {
 +        RememberSign s;
-+        /* (a batch's place is its name, whatever the making: a new making is another draw, and the rest stay as they were) */
-+        static const char names[BATCH_OBJECTS];
-+        const void* const key = &names[b - sBatches[sBatchMakings - 1]];
-+        const u32 extra = (u32)sBatchMakings << 1 | (u32)(b->merged != 0);
++        static const char names[BATCH_SLOTS];
++        const void* const key = &names[b->slot];
++        const u32 extra = b->id << 1 | (u32)(b->merged != 0);
 +        u32 q[6];
 +        rememberQuick(q, obj, p->part, rememberRoom(cam, camera), extra);
 +        state = rememberAskQuick(key, 0xFFFF, q, &id);
@@ -7614,7 +7816,7 @@ index 8171e3b4..ca712d39 100644
 +    GXCallDisplayList(obj->displayList[p->part], obj->displayListSize[p->part]);
 +    if (b->merged) {
 +        rememberBegin(state, id, depth, camera->view);
-+        portGxMerged(b);
++        portGxMerged(batchKey(b));
 +        rememberEnd(state, id);
 +    } else {
 +        for (i = 0; i < b->count; i++, p++) {
@@ -7651,23 +7853,29 @@ index 8171e3b4..ca712d39 100644
 +        on = getenv("TTYD_NO_MAP_BATCHES") == NULL && portLean();
 +        if (on) {
 +            sBatchObjects = calloc(BATCH_OBJECTS, sizeof *sBatchObjects);
-+            sParts = calloc(BATCH_OBJECTS, sizeof *sParts);
-+            on = sBatchObjects != NULL && sParts != NULL;
++            on = sBatchObjects != NULL;
 +        }
 +    }
 +    sBatchFrame++;
 +    if (!on) {
 +        return;
 +    }
-+    if (sBatchGen != gPortGxMapGen) { /* another room */
++    if (sBatchGen != gPortGxMapGen || sBatchGroup != activeGroup) { /* another room, or a battle */
++        const BOOL gone = sBatchGen != gPortGxMapGen; /* (and its meshes) */
 +        sBatchGen = gPortGxMapGen;
-+        sBatchObjectCount = sBatchCount = 0;
-+        for (i = 0; i < sBatchMakings; i++) {
-+            free(sBatches[i]);
++        sBatchGroup = activeGroup;
++        for (i = 0; i < sBatchSlots; i++) {
++            if (sBatches[i] != NULL) {
++                batchFree(i);
++            }
 +        }
-+        sBatchMakings = 0;
++        if (gone) {
++            sBatchOldCount = 0;
++        }
++        sBatchObjectCount = sBatchCount = sBatchSlots = 0;
++        sBatchPlan = FALSE;
 +        sBatchWait = BATCH_WAIT;
-+        if (activeGroup != 0) {
++        if (activeGroup != 0 && getenv("TTYD_NO_BATTLE_BATCHES") != NULL) {
 +            return;
 +        }
 +        for (i = 0; i < wp->entries[0].count; i++) {
@@ -7696,10 +7904,17 @@ index 8171e3b4..ca712d39 100644
 +            memcpy(sBatchObjects[i].obj->pad_06, &place, 2);
 +        }
 +        batchesLook();
++        for (i = 0; i < sBatchObjectCount; i++) {
++            const MapObject* obj = sBatchObjects[i].obj;
++            for (k = 0; k < obj->joints->partCount && k < 8 && (obj->flags & MAPOBJ_FLAG_DISPLAY_LIST) && !(obj->flags & MAPOBJ_FLAG_DISABLE); k++) {
++                portGxMeshReady(obj->joints->parts[k].mesh);
++            }
++        }
 +        return;
 +    }
-+    if (activeGroup != 0) {
-+        return;
++    if (sBatchOldCount != 0 && sBatchFrame - sBatchOldFrame > 8) {
++        portGxUnmerge(sBatchOld, sBatchOldCount);
++        sBatchOldCount = 0;
 +    }
 +    for (i = 0; i < sBatchObjectCount; i++) {
 +        BatchObject* o = &sBatchObjects[i];
@@ -7721,9 +7936,13 @@ index 8171e3b4..ca712d39 100644
 +            o->still = 0;
 +        } else if (o->still < 0xFFFF) {
 +            o->still++;
++            if (o->still == BATCH_WAIT * 3 / 4 && !o->in && o->moves < 3 && sBatchWait == 0 && !sBatchPlan && batchable(o)) {
++                sBatchWait = BATCH_WAIT / 4; /* (it has come to rest) */
++            }
 +        }
 +        if (o->in && (!same || (whole || !alike ? !batchable(o) : o->root != NULL && (o->root->flags & kRootFlags) != MAPOBJ_FLAG_GROUP))) {
 +            o->moves++;
++            o->in = 0;
 +            ok = FALSE;
 +        }
 +    }
@@ -7735,26 +7954,33 @@ index 8171e3b4..ca712d39 100644
 +        static Mtx last;
 +        if (memcmp(last, camGetPtr(CAMERA_3D)->view, sizeof last) != 0) {
 +            memcpy(last, camGetPtr(CAMERA_3D)->view, sizeof last);
-+            if (batchesOver() && batchLifts() && sBatchCount != 0) {
++            if (batchesOver() && batchLifts()) {
 +                ok = FALSE;
 +            }
 +        }
 +    }
 +    if (!ok) {
-+        batchesApart();
-+        sBatchWait = BATCH_WAIT;
++        batchesCut();
++        sBatchWait = sBatchWait == 0 ? BATCH_WAIT : sBatchWait;
 +    }
-+    if (sBatchWait != 0 && --sBatchWait == 0) {
-+        batchesMake();
++    if (sBatchPlan) {
++        if (!batchesTurn()) {
++            sBatchWait = BATCH_WAIT / 2;
++        }
++    } else if (sBatchWait != 0 && --sBatchWait == 0) {
++        batchesPlan();
 +    }
-+    for (i = 0; i < sBatchCount; i++) {
-+        MapBatch* b = &sBatches[sBatchMakings - 1][i];
++    for (i = 0; i < sBatchSlots; i++) {
++        MapBatch* b = sBatches[i];
++        if (b == NULL || !b->live) {
++            continue;
++        }
 +        dispEntry(CAMERA_3D, (f32)-b->level, b->mode, mapDispBatch, b); /* (the nearest places: the first of their pass) */
 +        gMapBatches[0]++;
 +        gMapBatches[1] += b->count;
 +        gMapBatches[2] += b->merged != 0;
 +        for (k = 0; k < b->count; k++) {
-+            sParts[b->first + k].o->seen = sBatchFrame;
++            b->parts[k].o->seen = sBatchFrame;
 +        }
 +    }
 +}
@@ -7770,7 +7996,7 @@ index 8171e3b4..ca712d39 100644
  /**
   * Per-frame map draw from mariost: recalculates the object matrices, skips hidden, empty,
   * group-member and fully transparent objects and those whose bounding box is out of view,
-@@ -2924,13 +4450,56 @@ void mapDisp(void) {
+@@ -2924,13 +4657,56 @@ void mapDisp(void) {
      }
  #endif
      entry = wp->entries;
@@ -7827,7 +8053,7 @@ index 8171e3b4..ca712d39 100644
              if (obj->flags & MAPOBJ_FLAG_DISABLE)
                  continue;
              if ((obj->flags & MAPOBJ_FLAG_HIDE) && !(obj->flags & MAPOBJ_FLAG_OFFSCREEN))
-@@ -2951,10 +4520,20 @@ void mapDisp(void) {
+@@ -2951,10 +4727,20 @@ void mapDisp(void) {
                  continue;
              if (!(obj->flags & MAPOBJ_FLAG_NO_BLEND2) && (entry->flags & MAPENT_FLAG_BLEND2) && entry->blend2.a == 0)
                  continue;
@@ -7848,7 +8074,7 @@ index 8171e3b4..ca712d39 100644
                  // the eight bounding-box corners, unrolled: the first one inside the view skips to `vis`
                  v.x = joint->bboxMax.x;
                  v.y = joint->bboxMax.y;
-@@ -3014,6 +4593,7 @@ void mapDisp(void) {
+@@ -3014,6 +4800,7 @@ void mapDisp(void) {
                  PSMTX44MultVec(camera->projection, &v, &v);
                  if (MAP_CLIP_IN(v))
                      goto vis;
@@ -7856,7 +8082,7 @@ index 8171e3b4..ca712d39 100644
  #ifdef TARGET_PC
                  /* split screen: what the other players' view sees is drawn too (port/split_screen.h) */
                  if (portSplitScreenSeesBox(mtx, &joint->bboxMin, &joint->bboxMax))
-@@ -3063,7 +4643,7 @@ void mapDisp(void) {
+@@ -3063,7 +4850,7 @@ void mapDisp(void) {
  #ifdef TARGET_PC
      portRemakeMapDisp(); /* Remake maps: the remake room, when it stands in for this one */
  #endif
@@ -7865,7 +8091,7 @@ index 8171e3b4..ca712d39 100644
      portWideMapDrawn(); /* widescreen: the bars per camera angle (port/src/aurora/widescreen_aurora.c) */
  #endif
  }
-@@ -4148,7 +5728,11 @@ static void mapSetMaterial(MapObject* obj, void* material) {
+@@ -4148,7 +5935,11 @@ static void mapSetMaterial(MapObject* obj, void* material) {
      for (i = mat->samplerCount - 1; i >= 0; i--) {
          sampler = mat->samplers[i];
          wp = mapGetWork();
@@ -7877,7 +8103,7 @@ index 8171e3b4..ca712d39 100644
          desc = TEXGet(wp->entries[obj->groupIndex].tpl, k);
          if (desc->textureHeader->minLOD == desc->textureHeader->maxLOD) {
              mip = GX_FALSE;
-@@ -4159,6 +5743,9 @@ static void mapSetMaterial(MapObject* obj, void* material) {
+@@ -4159,6 +5950,9 @@ static void mapSetMaterial(MapObject* obj, void* material) {
                       (GXTexWrapMode)texwrap_tbl[sampler->wrapS], (GXTexWrapMode)texwrap_tbl[sampler->wrapT],
                       mip);
          GXInitTexObjLOD(&texObj, GX_LINEAR, GX_LINEAR, desc->textureHeader->minLOD, desc->textureHeader->maxLOD, desc->textureHeader->LODBias, GX_FALSE, desc->textureHeader->edgeLODEnable, GX_ANISO_1);
@@ -7887,7 +8113,7 @@ index 8171e3b4..ca712d39 100644
          GXLoadTexObj(&texObj, (GXTexMapID)texIdx);
          texIdx++;
      }
-@@ -4412,6 +5999,10 @@ static void mapSetPolygon(MapObject* obj, MapFileMesh* mesh) {
+@@ -4412,6 +6206,10 @@ static void mapSetPolygon(MapObject* obj, MapFileMesh* mesh) {
              GXSetVtxAttrFmt(GX_VTXFMT0, GX_VA_TEX0 + i, GX_TEX_ST, GX_S16, (u8)wp->entries[obj->groupIndex].vcdTable->texFrac[i]);
              GXSetArray(GX_VA_TEX0 + i, mesh->vcdTable->texCoords[i]->data, 4);
          }
@@ -7898,7 +8124,7 @@ index 8171e3b4..ca712d39 100644
          for (i = 0; i < mesh->displayListCount; i++) {
              GXCallDisplayList((void*)mesh->displayLists.packedLists[i].offset, mesh->displayLists.packedLists[i].size);
          }
-@@ -4524,6 +6115,21 @@ MapFileJoint* mapSearchDmdJoint(MapFileJoint* joint, const char* name) {
+@@ -4524,6 +6322,21 @@ MapFileJoint* mapSearchDmdJoint(MapFileJoint* joint, const char* name) {
      return mapSearchDmdJointSub2(joint, name, "|");
  }
  
@@ -7920,7 +8146,7 @@ index 8171e3b4..ca712d39 100644
  /**
   * The map object of the active group whose joint is called name, or NULL;
   * the lookup behind the map object script helpers.
-@@ -4534,20 +6140,58 @@ MapObject* mapGetMapObj(const char* name) { // 1:1
+@@ -4534,20 +6347,58 @@ MapObject* mapGetMapObj(const char* name) { // 1:1
      int j;
      int i;
      MapObject* object;
@@ -7979,7 +8205,7 @@ index 8171e3b4..ca712d39 100644
      return 0;
  }
  
-@@ -4568,9 +6212,11 @@ void mapObjFlagOn(const char* name, u32 flags) {
+@@ -4568,9 +6419,11 @@ void mapObjFlagOn(const char* name, u32 flags) {
      }
  #if VERSION <= VERSION_DEMO_JP
      obj->flags |= flags;
@@ -7991,7 +8217,7 @@ index 8171e3b4..ca712d39 100644
      }
  #endif
  }
-@@ -4597,9 +6243,11 @@ void mapObjFlagOff(const char* name, u32 flags) {
+@@ -4597,9 +6450,11 @@ void mapObjFlagOff(const char* name, u32 flags) {
  static void mapFlgOn(MapObject* obj, u32 flags, BOOL doNext) {
  #if VERSION <= VERSION_DEMO_JP
      obj->flags |= flags;
@@ -8003,7 +8229,7 @@ index 8171e3b4..ca712d39 100644
      }
  #endif
      if (obj->child) {
-@@ -4750,6 +6398,9 @@ void mapObjRotate(const char* name, f32 x, f32 y, f32 z) {
+@@ -4750,6 +6605,9 @@ void mapObjRotate(const char* name, f32 x, f32 y, f32 z) {
              MTXConcat(obj->transformMtx, rotX, obj->transformMtx);
          }
          obj->flags |= MAPOBJ_FLAG_TRANSFORM_MTX;
@@ -8013,7 +8239,7 @@ index 8171e3b4..ca712d39 100644
          obj->flags |= MAPOBJ_FLAG_MTX_DIRTY;
      }
  }
-@@ -4769,6 +6420,9 @@ void mapObjTranslate(const char* name, f32 x, f32 y, f32 z) {
+@@ -4769,6 +6627,9 @@ void mapObjTranslate(const char* name, f32 x, f32 y, f32 z) {
          MTXTrans(trans, x / 10.0f, y / 10.0f, z / 10.0f);
          MTXConcat(obj->transformMtx, trans, obj->transformMtx);
          obj->flags |= MAPOBJ_FLAG_TRANSFORM_MTX;
@@ -8023,7 +8249,7 @@ index 8171e3b4..ca712d39 100644
          obj->flags |= MAPOBJ_FLAG_MTX_DIRTY;
      }
  }
-@@ -4788,6 +6442,9 @@ void mapObjScale(const char* name, f32 x, f32 y, f32 z) {
+@@ -4788,6 +6649,9 @@ void mapObjScale(const char* name, f32 x, f32 y, f32 z) {
          MTXScale(scale, x, y, z);
          MTXConcat(obj->transformMtx, scale, obj->transformMtx);
          obj->flags |= MAPOBJ_FLAG_TRANSFORM_MTX;
@@ -8775,6 +9001,66 @@ index fc86b37b..b3b0fb69 100644
          }
      }
  }
+diff --git a/src/effect/eff_kemutest.c b/src/effect/eff_kemutest.c
+index b623fc51..8702d2ab 100644
+--- a/src/effect/eff_kemutest.c
++++ b/src/effect/eff_kemutest.c
+@@ -172,6 +172,55 @@ static void effKemuTestDisp(CameraId cameraId, void* param) {
+     w = 32.0f;
+     neg = -w;
+     work++;
++#ifdef TTYD_GX_AURORA
++    { /* the same places without the products of matrices (up to a dozen a puff), and each picture's place set when it is another.
++         A battle's start has a hundred puffs. */
++        Mtx turned;
++        s32 last0 = -1, last1 = -1;
++        PSMTXCopy(view, turned);
++        if (type == 11) {
++            PSMTXRotRad(rot, 'y', 0.017453292f * -camGetPtr(cameraId)->viewYaw);
++            PSMTXConcat(view, rot, turned);
++        }
++        for (i = 1; i < effect->count; i++, work++) {
++            s32 pass, r, c;
++            if (work->delay != 0 || work->idx0 > 15) {
++                continue;
++            }
++            if (work->idx0 != last0) {
++                Mtx at = {{0.0625f, 0.0f, 0.0f, 0.0625f * (f32)work->idx0}, {0.0f, 1.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 1.0f, 0.0f}};
++                GXLoadTexMtxImm(at, 0x1e, 1);
++                last0 = work->idx0;
++            }
++            if (work->idx1 != last1) {
++                Mtx at = {{0.0625f, 0.0f, 0.0f, 0.0625f * (f32)work->idx1}, {0.0f, 1.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 1.0f, 0.0f}};
++                GXLoadTexMtxImm(at, 0x21, 1);
++                last1 = work->idx1;
++            }
++            for (pass = start; pass < 2; pass++) {
++                const f32 x = pass == 0 ? 2.0f + work->pos.x : work->pos.x, y = pass == 0 ? work->pos.y - 2.0f : work->pos.y, z = work->pos.z;
++                GXSetChanMatColor(4, pass == 0 ? (GXColor){0, 0, 0, 0x60} : (GXColor){work->r, work->g, work->b, alpha});
++                for (r = 0; r < 3; r++) {
++                    for (c = 0; c < 3; c++) {
++                        trans[r][c] = turned[r][c] * work->scale;
++                    }
++                    trans[r][3] = view[r][0] * x + view[r][1] * y + view[r][2] * z + view[r][3];
++                }
++                GXLoadPosMtxImm(trans, 0);
++                GXBegin(0x80, 0, 4);
++                GXPosition3f32(-16.0f, 16.0f, 0.0f);
++                GXTexCoord2f32(0.0f, 0.0f);
++                GXPosition3f32(16.0f, 16.0f, 0.0f);
++                GXTexCoord2f32(1.0f, 0.0f);
++                GXPosition3f32(16.0f, -16.0f, 0.0f);
++                GXTexCoord2f32(1.0f, 1.0f);
++                GXPosition3f32(-16.0f, -16.0f, 0.0f);
++                GXTexCoord2f32(0.0f, 1.0f);
++            }
++        }
++        return;
++    }
++#endif
+     for (i = 1; i < effect->count; i++, work++) {
+         if (work->delay == 0 && work->idx0 <= 15) {
+             s32 pass;
 diff --git a/src/effect/eff_starstone.c b/src/effect/eff_starstone.c
 index 2bfed38d..dd246275 100644
 --- a/src/effect/eff_starstone.c
@@ -9495,10 +9781,69 @@ index 2e34e668..fd59da10 100644
          gp->deltaGame = OSGetTick() - base_tick;
          DEMODoneRender();
 diff --git a/src/manager/fontmgr.c b/src/manager/fontmgr.c
-index f96bc942..2e6a7149 100644
+index f96bc942..0a533433 100644
 --- a/src/manager/fontmgr.c
 +++ b/src/manager/fontmgr.c
-@@ -1647,7 +1647,7 @@ static void _JUTFont_DrawPos(u16 code, s16 x, s16 y) {
+@@ -179,6 +179,9 @@ size_t portTextCharLen(const char* p);
+ // local prototypes
+ void JUTFont_DrawStart(GXColor color);
+ static void _JUTFont_DrawPos(u16 code, s16 x, s16 y);
++#ifdef TTYD_GX_AURORA
++static BOOL fontRainbow;
++#endif
+ u16 JUTFont_CodeToGlyph(u32 code);
+ #if VERSION >= VERSION_US
+ void FontDrawStringVecPitch(Vec pos, f32 pitch, const s8* msg);
+@@ -292,6 +295,9 @@ void FontDrawStart_alpha(u8 alpha) {
+     fontAlpha = alpha;
+     start.a = (start.a * alpha) / 255;
+     fontScale = (Vec){1.0f, 1.0f, 1.0f};
++#ifdef TTYD_GX_AURORA
++    fontRainbow = FALSE;
++#endif
+     fontEdge = FALSE;
+     JUTFont_DrawStart(start);
+ }
+@@ -312,6 +318,9 @@ void FontDrawEdgeOff(void) {
+  * msgdrv uses it for rainbow-coloured message glyphs.
+  */
+ void FontDrawRainbowColor(void) {
++#ifdef TTYD_GX_AURORA
++    fontRainbow = TRUE;
++#endif
+     GXSetNumTevStages(2);
+     GXSetTevOrder(GX_TEVSTAGE1, GX_TEXCOORD_NULL, GX_TEXMAP_NULL, GX_COLOR0A0);
+     GXSetTevColorOp(GX_TEVSTAGE1, GX_TEV_ADD, GX_TB_ZERO, GX_CS_SCALE_1, GX_TRUE, GX_TEVPREV);
+@@ -322,6 +331,9 @@ void FontDrawRainbowColor(void) {
+ 
+ /** Drops back to the single TEV stage, ending FontDrawRainbowColor. */
+ void FontDrawRainbowColorOff(void) {
++#ifdef TTYD_GX_AURORA
++    fontRainbow = FALSE;
++#endif
+     GXSetNumTevStages(1);
+ }
+ 
+@@ -1567,6 +1579,11 @@ static inline void fontPos(const s16 x, s16 y, GXColor* hsv, u8 hue) {
+  * and random noise texture coordinates (used only when FontDrawRainbowColor or FontDrawNoise add their stage).
+  * The US and PAL fonts trim 2 px off the cell.
+  */
++#ifdef TTYD_GX_AURORA /* (only the rainbow looks at it: a page of text worked it out some six hundred times a frame) */
++#define FONT_HUE(hsv) (fontRainbow ? HSV2RGB(hsv) : (GXColor){0xFF, 0xFF, 0xFF, 0xFF})
++#else
++#define FONT_HUE(hsv) HSV2RGB(hsv)
++#endif
+ static void _JUTFont_DrawPos(u16 code, s16 x, s16 y) {
+     s32 row;
+     u8 hue;
+@@ -1641,13 +1658,13 @@ static void _JUTFont_DrawPos(u16 code, s16 x, s16 y) {
+ #endif
+     GXPosition3s16(x, y0, 0);
+     fontHue(&hsv, x0 + hue);
+-    c = HSV2RGB(hsv);
++    c = FONT_HUE(hsv);
+     u0 = tu;
+     GXColor4u8(c.r, c.g, c.b, c.a);
      GXTexCoord2u16(u0, v0);
      GXTexCoord2u8(n0, n1);
  
@@ -9507,6 +9852,33 @@ index f96bc942..2e6a7149 100644
      GXPosition3s16(x1, y0, 0);
  #else
      // FAKE: vertex 2 x written as u16 (same 16 bits) so its first extsh is the vertex 3 fontPos param, not a store temp
+@@ -1656,7 +1673,7 @@ static void _JUTFont_DrawPos(u16 code, s16 x, s16 y) {
+     GXWGFifo.s16 = 0;
+ #endif
+     fontHueX(&hsv, x1, hue);
+-    c = HSV2RGB(hsv);
++    c = FONT_HUE(hsv);
+     u1 = tu + tw;
+     GXColor4u8(c.r, c.g, c.b, c.a);
+     t0 = n0 + w;
+@@ -1665,7 +1682,7 @@ static void _JUTFont_DrawPos(u16 code, s16 x, s16 y) {
+ 
+     y1 = (s32)(y0 - h);
+     fontPos(x1, y1, &hsv, hue);
+-    c = HSV2RGB(hsv);
++    c = FONT_HUE(hsv);
+     GXColor4u8(c.r, c.g, c.b, c.a);
+ #if VERSION >= VERSION_US
+     v1 = v0 + (cellh - 2.0f);
+@@ -1678,7 +1695,7 @@ static void _JUTFont_DrawPos(u16 code, s16 x, s16 y) {
+ 
+     GXPosition3s16(x0, y1, 0);
+     fontHue(&hsv, x0 + hue);
+-    c = HSV2RGB(hsv);
++    c = FONT_HUE(hsv);
+     GXColor4u8(c.r, c.g, c.b, c.a);
+     GXTexCoord2u16(u0, v1);
+     GXTexCoord2u8(n0, t1);
 diff --git a/src/memory.c b/src/memory.c
 index 4a42f5fe..471602cc 100644
 --- a/src/memory.c

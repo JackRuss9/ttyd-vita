@@ -223,6 +223,7 @@ void portGxReport(char* out, size_t size, unsigned frames);
 void portGxNativeReport(char* out, size_t size, unsigned frames);
 void portVitaAudioTimes(unsigned* makeUs, unsigned* late); /* vita_audio.c */
 unsigned portVitaAudioPeak(void);
+int portVitaAudioRefused(void);
 void portVitaTimes(unsigned frames); /* vita_times.c */
 void portVitaMenuStart(void); /* vita_menu.c */
 int portVitaMenuPad(unsigned buttons);
@@ -276,9 +277,13 @@ static int statusThread(SceSize size, void* arg) {
         if (++tick % 5 == 0) {
             char report[640];
             unsigned make = 0, late = 0;
+            int refused;
             portGxReport(report, sizeof report, shown);
             portVitaAudioTimes(&make, &late);
             printf("[vita] %s; sound %u us a second, late %u, loudest %u\n", report, make / 5, late, portVitaAudioPeak());
+            if ((refused = portVitaAudioRefused()) != 0) {
+                printf("[audio] the console refuses the sound: 0x%08x\n", refused);
+            }
             unsigned merged[2], programs[3];
             static unsigned written;
             const unsigned writes = aurora_ttyd_texture_writes - written;
@@ -495,7 +500,7 @@ int main(void) {
     scePowerSetGpuXbarClockFrequency(166);
     sceCtrlSetSamplingMode(SCE_CTRL_MODE_ANALOG_WIDE);
     screenInit();
-    printf("[vita] Paper Mario TTYD for the PS Vita, test 22 (%s), main at %p\n", PORT_GAME_ID, (void*)main);
+    printf("[vita] Paper Mario TTYD for the PS Vita, test 23 (%s), main at %p\n", PORT_GAME_ID, (void*)main);
     t = sceKernelCreateThread("ttyd_status", statusThread, 0x10000100 + 10, 0x10000, 0, SCE_KERNEL_CPU_MASK_USER_2, NULL);
     if (t >= 0) {
         sceKernelStartThread(t, 0, NULL);

@@ -165,12 +165,34 @@ void portGxMesh(const MapFileMesh* mesh) {
     }
 }
 
+/* a mesh that will be drawn, in the chip's memory already: while the screen is still dark, and not as each comes in sight */
+void portGxMeshReady(const MapFileMesh* mesh) {
+#ifdef __vita__
+    const PackedDisplayList* l = mesh->displayLists.packedLists;
+    const s32 count = mesh->displayListCount;
+    s32 j = 0;
+    if (sOn < 0) {
+        sOn = getenv("TTYD_NO_MESHES") == NULL;
+    }
+    while (sOn && j < count) { /* (cut as portGxMesh does) */
+        const u8* first = (const u8*)l[j].offset;
+        u32 bytes = l[j].size;
+        for (j++; j < count && (const u8*)l[j].offset == first + bytes && bytes < 0x40000; j++) {
+            bytes += l[j].size;
+        }
+        keep(first, bytes, mesh->elementMask, mesh->vcdTable);
+    }
+#else
+    (void)mesh;
+#endif
+}
+
 /* Parts of a map that stand still, with one material, as one mesh in the world's space (mapdrv.c, MAP BATCHES). meshes with
  * their places in the world; FALSE: draw them one by one. key is the batch's name. */
 #ifdef __vita__
 int aurora_ttyd_merge_shapes(const void* owner, const void* key, const void* const* lists, const f32 (*worlds)[12], u32 count);
 void aurora_ttyd_draw_merged(const void* key);
-void aurora_ttyd_unmerge_shapes(void);
+void aurora_ttyd_unmerge_shapes(const void* const* keys, u32 count);
 #endif
 BOOL portGxMerge(const void* key, const MapFileMesh* const* meshes, const Mtx* const* places, s32 count) {
 #ifdef __vita__
@@ -215,8 +237,10 @@ void portGxMerged(const void* key) {
     (void)key;
 #endif
 }
-void portGxUnmerge(void) { /* (they are made anew: their draws are known by the making too, mapDispBatch) */
+void portGxUnmerge(const void* const* keys, s32 count) { /* (the renderer has no more of them to draw) */
 #ifdef __vita__
-    aurora_ttyd_unmerge_shapes();
+    aurora_ttyd_unmerge_shapes(keys, (u32)count);
+#else
+    (void)keys, (void)count;
 #endif
 }

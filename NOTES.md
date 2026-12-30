@@ -309,6 +309,19 @@ Los lomos de los libros del estudio pierden su capa algún fotograma suelto.
 ## Cambios de la prueba 22
 - **El ritmo del juego** (vi_pc.c): iba a 60,000 Hz y la pantalla de la Vita va a 59,94. Los 17 us de cada fotograma se acumulaban («render thread» sube de 2 a 16 ms en el registro) hasta llenar la cola de la pantalla; desde ahí `portGxSettle`, `portGxFrameBegin` y `GXDrawDone` esperaban hasta un fotograma entero. Ahora usa la frecuencia de la pantalla y, si el renderer se para más de 0,9 ms de media en 16 fotogramas, cede 0,1 ms por fotograma durante 90.
 
+## Prueba 22 en consola
+- Hasta gon_00 (historia 34), casi todo a 60. Sin música en el título y la selección de partida en una partida; en otra posterior, sí. En el registro la mezcla lleva la música con su volumen (los picos son los del PC): se pierde a la salida.
+- Plaza a 42-45: los lotes del mapa se quedaban a cero para el resto de la sala al llegar a 32 rehechuras.
+- Combates a 45-55 (hei_*): renderer 17-20 ms, y en los combates no había lotes.
+
+## Cambios de la prueba 23
+- **Sonido**: puerto MAIN a 48 kHz (remuestreo 3/2 en vita_audio.c) en lugar del BGM a 32, que el sistema puede callar (sospecha, sin confirmar). Si el puerto da error, el registro lo dice.
+- **Lotes del mapa** (mapdrv.c): cada lote tiene su nombre y su malla. Al moverse una pieza solo se deshacen los suyos; los nuevos se hacen poco a poco (1 ms por fotograma) y entran todos a la vez. Sin límite de veces. También en los combates (`TTYD_NO_BATTLE_BATCHES` los quita).
+- **Mallas del mapa**: se preparan todas al cargar la sala, no al verse por primera vez.
+- **Renderer**: cada dibujo se copiaba siete veces hasta la lista (ahora dos); la caché de texturas de los personajes tiene cuatro sitios por entrada; los grupos y las mallas no se buscan en cada dibujo.
+- **Texto**: el color del arcoíris solo se calcula cuando se usa. **Humo** (eff_kemutest.c) sin productos de matrices. Público sin senos de ángulos cero.
+- Pendiente: hei_00 al final del capítulo 1 (dos copias de pantalla por fotograma, límite de la GPU), el enjambre de hei_10, el menú de pausa (winDisp) y la carga al empezar un combate.
+
 ## Siguiente
 1. Ver en consola lo que gana la prueba 15; después, lo que quede de `marioStDisp` y `animPoseDrawMtx`.
 2. Estados guardados, imágenes de LiveArea, programas USA y JPN.
