@@ -329,6 +329,12 @@ Los lomos de los libros del estudio pierden su capa algún fotograma suelto.
 - **Estrellas de cristal** (eff_starstone.c): el poder crea 35 y guarda las que no usa mil unidades por debajo del escenario, donde se dibujaban igual, con su polvo y su sombra. Ya no. Las tiras de cada una (un dibujo por tira) son una sola lista de triángulos. En PC, durante el poder: de 3316 listas a unas 200, y de unos 5140 dibujos a 2050.
 - En PC la imagen es la misma salvo el orden de dos efectos a la misma distancia (el destello y la estrella que choca).
 
+## Prueba 24 en consola
+- El poder estelar pasa de 21-28 a 42-49.
+
+## Cambios de la prueba 25 (v0.25)
+- **Tablas de vértices sin tamaño** (gx_compat_aurora.c): una tabla del programa que llega como puntero se trata como los 64 KB que la siguen, y se comprueba página a página con llamadas al sistema. Solo se recordaban ocho tramos y las estrellas usan más, así que se repetía en cada una. Ahora van con su tamaño (eff_starstone.c), y los tramos se recuerdan en 32 sitios y se juntan. En PC, durante el poder: las estrellas pasan de 54 muestras a 12, con la misma imagen.
+
 ## Siguiente
 1. Ver en consola lo que gana la prueba 15; después, lo que quede de `marioStDisp` y `animPoseDrawMtx`.
 2. Estados guardados, imágenes de LiveArea, programas USA y JPN.

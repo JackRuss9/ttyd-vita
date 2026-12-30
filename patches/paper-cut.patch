@@ -467,7 +467,7 @@ index f16b841d..36160a81 100644
 +#endif
  #endif
 diff --git a/port/src/aurora/gx_compat_aurora.c b/port/src/aurora/gx_compat_aurora.c
-index bbab6583..556dc7bd 100644
+index bbab6583..7704fc16 100644
 --- a/port/src/aurora/gx_compat_aurora.c
 +++ b/port/src/aurora/gx_compat_aurora.c
 @@ -8,6 +8,14 @@
@@ -485,7 +485,39 @@ index bbab6583..556dc7bd 100644
  static void portNanArray(const void* data, unsigned int size, void* caller);
  
  /* Bytes Aurora copies for an array the game passed without a size, and its
-@@ -94,9 +102,16 @@ void portGXSetArraySized(int attr, const void* data, unsigned char stride, unsig
+@@ -62,17 +70,25 @@ void portGXSetArraySized(int attr, const void* data, unsigned char stride, unsig
+          * Tree's Puni crowd's texture coordinates (a static table 14 KiB before the end of a small data section)
+          * read into the unmapped page after it: an access violation there ~15 s into every mri room. The last
+          * few ranges found readable are kept, so the tables drawn every frame ask the system once */
+-        static uintptr_t sOkLo[8], sOkHi[8];
++        static uintptr_t sOkLo[32], sOkHi[32]; /* (one that touches another makes it longer: eight, each as it came, were asked again
++                                                * all the time in a room with a dozen tables, at a system call or two a page) */
+         static unsigned int sOkNext;
+         unsigned int k;
+-        for (k = 0; k < 8 && !(p >= sOkLo[k] && p + size <= sOkHi[k]); k++) {
++        for (k = 0; k < 32 && !(p >= sOkLo[k] && p + size <= sOkHi[k]); k++) {
+         }
+-        if (k == 8) {
++        if (k == 32) {
+             const size_t ok = portHostReadableBytes(data, size);
+             if (ok >= size) {
+-                sOkLo[sOkNext] = p;
+-                sOkHi[sOkNext] = p + size;
+-                sOkNext = (sOkNext + 1) % 8;
++                for (k = 0; k < 32 && (sOkHi[k] == 0 || p > sOkHi[k] || p + size < sOkLo[k]); k++) {
++                }
++                if (k < 32) {
++                    sOkLo[k] = p < sOkLo[k] ? p : sOkLo[k];
++                    sOkHi[k] = p + size > sOkHi[k] ? p + size : sOkHi[k];
++                } else {
++                    sOkLo[sOkNext] = p;
++                    sOkHi[sOkNext] = p + size;
++                    sOkNext = (sOkNext + 1) % 32;
++                }
+             } else {
+                 size = (unsigned int)ok;
+             }
+@@ -94,9 +110,16 @@ void portGXSetArraySized(int attr, const void* data, unsigned char stride, unsig
          /* $TTYD_NAN_CHECK: a position array the game built (skinned vertices, effects), of a known size */
          portNanArray(data, size, __builtin_return_address(0));
      }
@@ -502,7 +534,7 @@ index bbab6583..556dc7bd 100644
  /* EFB color peek over Aurora's asynchronous readback: returns the value the
   * previous request produced (a frame or two old), then requests a new one. */
  void GXPeekARGB(unsigned short x, unsigned short y, unsigned int* color) {
-@@ -114,6 +129,7 @@ void GXPeekARGB(unsigned short x, unsigned short y, unsigned int* color) {
+@@ -114,6 +137,7 @@ void GXPeekARGB(unsigned short x, unsigned short y, unsigned int* color) {
      }
      *color = sLast;
  }
@@ -9062,7 +9094,7 @@ index b623fc51..8702d2ab 100644
          if (work->delay == 0 && work->idx0 <= 15) {
              s32 pass;
 diff --git a/src/effect/eff_starstone.c b/src/effect/eff_starstone.c
-index 2bfed38d..2419c7bb 100644
+index 2bfed38d..44f60aae 100644
 --- a/src/effect/eff_starstone.c
 +++ b/src/effect/eff_starstone.c
 @@ -24,6 +24,102 @@
@@ -9168,7 +9200,20 @@ index 2bfed38d..2419c7bb 100644
  
  // Model data in the exporter's layout: indexed vertex arrays (positions, normals, colours, texture coordinates),
  // display lists of GX commands (each padded to 32 bytes with GX_NOP) and, per list table, the list sizes in
-@@ -450,6 +546,10 @@ static void effStarStoneMain(EffectEntry* effect) {
+@@ -237,6 +333,12 @@ u8 diamond_4_color0_tbl[] __attribute__((aligned(32))) = {0xD7, 0x18, 0x35, 0xFF
+ u8 diamond_5_color0_tbl[] __attribute__((aligned(32))) = {0x4D, 0x71, 0xB4, 0xFF, 0x3B, 0x63, 0x9A, 0xFF, 0x6E, 0x8F, 0xC4, 0xFF, 0x43, 0x45, 0x88, 0xFF, 0x4D, 0x71, 0xB4, 0xFF, 0x3B, 0x63, 0x9A, 0xFF};
+ u8 diamond_6_color0_tbl[] __attribute__((aligned(32))) = {0xF0, 0x76, 0x19, 0xFF, 0x7E, 0x2D, 0x15, 0xFF, 0xB5, 0x41, 0x1E, 0xFF, 0x98, 0x36, 0x19, 0xFF, 0xD1, 0x67, 0x16, 0xFF, 0xF0, 0x8A, 0x08, 0xFF};
+ static u8* color_tbl[] = {diamond_1_color0_tbl, diamond_2_color0_tbl, diamond_3_color0_tbl, diamond_4_color0_tbl, diamond_5_color0_tbl, diamond_6_color0_tbl, diamond_7_color0_tbl};
++#ifdef TTYD_GX_AURORA
++static const u32 color_bytes[] = {sizeof(diamond_1_color0_tbl), sizeof(diamond_2_color0_tbl), sizeof(diamond_3_color0_tbl), sizeof(diamond_4_color0_tbl), sizeof(diamond_5_color0_tbl), sizeof(diamond_6_color0_tbl), sizeof(diamond_7_color0_tbl)};
++#define STAR_COLORS(type) portGXSetArraySized(GX_VA_CLR0, color_tbl[type], 4, color_bytes[type])
++#else
++#define STAR_COLORS(type) GXSetArray(GX_VA_CLR0, color_tbl[type], 4)
++#endif
+ 
+ /**
+  * Shell colour of each Crystal Star as red, green, blue fractions, three per type;
+@@ -450,6 +552,10 @@ static void effStarStoneMain(EffectEntry* effect) {
              ((EffSnowDustN64Work*)w->dust->userdata)->position.y = -1000.0f;
              ((EffSnowDustN64Work*)w->dust->userdata)->position.z = 0.0f;
          }
@@ -9179,7 +9224,7 @@ index 2bfed38d..2419c7bb 100644
          if (w->state < 3 && cam == 4) {
  #if VERSION <= VERSION_DEMO_JP
              shadowEntry(w->position.x, w->position.y, w->position.z, 8.0f * w->scale);
-@@ -462,6 +562,11 @@ static void effStarStoneMain(EffectEntry* effect) {
+@@ -462,6 +568,11 @@ static void effStarStoneMain(EffectEntry* effect) {
       * the GameCube draws again once the stone splits in halves, or when it draws in another camera or by its caller */
      PORT_REMAKE_FX_POSE(effect, w->position.x, w->position.y, w->position.z, w->rotY, w->a,
                          w->state < 3 && !(w->flags & STARSTONE_FLAG_NO_DRAW), cam == CAMERA_3D);
@@ -9191,7 +9236,54 @@ index 2bfed38d..2419c7bb 100644
      if (!(w->flags & STARSTONE_FLAG_NO_DRAW)) {
          switch (type) {
              case 0:
-@@ -563,11 +668,11 @@ static void effStarStoneDisp_1(CameraId cameraId, EffectEntry* effect) {
+@@ -480,6 +591,29 @@ static void effStarStoneMain(EffectEntry* effect) {
+  * s16 positions (11 fraction bits), s8 normals, RGBA8 colours and s16 texture coordinates.
+  * Without setColors the colour array already set is kept.
+  */
++#ifdef TTYD_GX_AURORA
++/* (with their sizes: an array whose size is not known goes as the 64 KB from it on, asked of the system page by page, and four of
++ * them five times a stone were most of what a stone took) */
++static inline void starStoneSetVtx(s16* pos, s8* nrm, BOOL setColors, u8* clr, s16* tex, u8 texFrac, u32 posBytes, u32 nrmBytes, u32 clrBytes, u32 texBytes) {
++    GXClearVtxDesc();
++    GXSetVtxDesc(GX_VA_POS, GX_INDEX8);
++    GXSetVtxAttrFmt(GX_VTXFMT0, GX_VA_POS, GX_POS_XYZ, GX_S16, 11);
++    portGXSetArraySized(GX_VA_POS, pos, 6, posBytes);
++    GXSetVtxDesc(GX_VA_NRM, GX_INDEX8);
++    GXSetVtxAttrFmt(GX_VTXFMT0, GX_VA_NRM, GX_NRM_XYZ, GX_S8, 6);
++    portGXSetArraySized(GX_VA_NRM, nrm, 3, nrmBytes);
++    GXSetVtxDesc(GX_VA_CLR0, GX_INDEX8);
++    GXSetVtxAttrFmt(GX_VTXFMT0, GX_VA_CLR0, GX_CLR_RGBA, GX_RGBA8, 0);
++    if (setColors) {
++        portGXSetArraySized(GX_VA_CLR0, clr, 4, clrBytes);
++    }
++    GXSetVtxDesc(GX_VA_TEX0, GX_INDEX8);
++    GXSetVtxAttrFmt(GX_VTXFMT0, GX_VA_TEX0, GX_TEX_ST, GX_S16, texFrac);
++    portGXSetArraySized(GX_VA_TEX0, tex, 4, texBytes);
++}
++#define starStoneSetVtx(pos, nrm, setColors, clr, tex, texFrac) \
++    starStoneSetVtx(pos, nrm, setColors, clr, tex, texFrac, sizeof(pos), sizeof(nrm), sizeof(clr), sizeof(tex))
++#else
+ static inline void starStoneSetVtx(s16* pos, s8* nrm, BOOL setColors, u8* clr, s16* tex, u8 texFrac) {
+     GXClearVtxDesc();
+     GXSetVtxDesc(GX_VA_POS, GX_INDEX8);
+@@ -497,6 +631,7 @@ static inline void starStoneSetVtx(s16* pos, s8* nrm, BOOL setColors, u8* clr, s
+     GXSetVtxAttrFmt(GX_VTXFMT0, GX_VA_TEX0, GX_TEX_ST, GX_S16, texFrac);
+     GXSetArray(GX_VA_TEX0, tex, 4);
+ }
++#endif
+ 
+ /** Sets standard alpha blending with depth testing on and depth writes off. */
+ static inline void starStoneSetBlend(void) {
+@@ -535,7 +670,7 @@ static void effStarStoneDisp_1(CameraId cameraId, EffectEntry* effect) {
+     s32 type = w->type;
+ 
+     mapSetMaterialFog();
+-    GXSetArray(GX_VA_CLR0, color_tbl[w->type], 4);
++    STAR_COLORS(w->type);
+     GXSetNumChans(1);
+     GXSetChanCtrl(GX_COLOR0A0, GX_FALSE, GX_SRC_REG, GX_SRC_REG, GX_LIGHT_NULL, GX_DF_NONE, GX_AF_NONE);
+     GXSetChanMatColor(GX_COLOR0A0, w->color);
+@@ -563,11 +698,11 @@ static void effStarStoneDisp_1(CameraId cameraId, EffectEntry* effect) {
          starStoneSetVtx(diamond_1_vertex_tbl, diamond_1_normal_tbl, TRUE, diamond_1_color0_tbl, diamond_1_texcoord0_tbl, 13);
  #if VERSION <= VERSION_DEMO_JP
          for (i = 0, size = diamond_1_dl_0_size_tbl, list = diamond_1_dl_0_tbl; i < sizeof(diamond_1_dl_0_tbl) / sizeof(diamond_1_dl_0_tbl[0]); i++, size++, list++) {
@@ -9205,7 +9297,7 @@ index 2bfed38d..2419c7bb 100644
          }
  #endif
          starStoneSetVtx(diamond_1_vertex_tbl, diamond_1_normal_tbl, FALSE, NULL, diamond_1_texcoord0_tbl, 13);
-@@ -578,12 +683,12 @@ static void effStarStoneDisp_1(CameraId cameraId, EffectEntry* effect) {
+@@ -578,12 +713,12 @@ static void effStarStoneDisp_1(CameraId cameraId, EffectEntry* effect) {
              u32 n;
  
              for (n = 0, sz = diamond_1_dl_1_size_tbl, dl = diamond_1_dl_1_tbl; n < sizeof(diamond_1_dl_1_tbl) / sizeof(diamond_1_dl_1_tbl[0]); n++, sz++, dl++) {
@@ -9220,7 +9312,7 @@ index 2bfed38d..2419c7bb 100644
          }
  #endif
      } else {
-@@ -595,12 +700,12 @@ static void effStarStoneDisp_1(CameraId cameraId, EffectEntry* effect) {
+@@ -595,12 +730,12 @@ static void effStarStoneDisp_1(CameraId cameraId, EffectEntry* effect) {
              u32 n;
  
              for (n = 0, sz = diamond_7_dl_0_size_tbl, dl = diamond_7_dl_0_tbl; n < sizeof(diamond_7_dl_0_tbl) / sizeof(diamond_7_dl_0_tbl[0]); n++, sz++, dl++) {
@@ -9235,7 +9327,7 @@ index 2bfed38d..2419c7bb 100644
          }
  #endif
          starStoneSetVtx(diamond_7_vertex_tbl, diamond_7_normal_tbl, TRUE, diamond_7_color0_tbl, diamond_7_texcoord0_tbl, 13);
-@@ -611,12 +716,12 @@ static void effStarStoneDisp_1(CameraId cameraId, EffectEntry* effect) {
+@@ -611,12 +746,12 @@ static void effStarStoneDisp_1(CameraId cameraId, EffectEntry* effect) {
              u32 n;
  
              for (n = 0, sz = diamond_7_dl_1_size_tbl, dl = diamond_7_dl_1_tbl; n < sizeof(diamond_7_dl_1_tbl) / sizeof(diamond_7_dl_1_tbl[0]); n++, sz++, dl++) {
@@ -9250,7 +9342,7 @@ index 2bfed38d..2419c7bb 100644
          }
  #endif
      }
-@@ -662,12 +767,12 @@ static void effStarStoneDisp_1(CameraId cameraId, EffectEntry* effect) {
+@@ -662,12 +797,12 @@ static void effStarStoneDisp_1(CameraId cameraId, EffectEntry* effect) {
              u32 n;
  
              for (n = 0, sz = diamond_1_dl_0_size_tbl, dl = diamond_1_dl_0_tbl; n < sizeof(diamond_1_dl_0_tbl) / sizeof(diamond_1_dl_0_tbl[0]); n++, sz++, dl++) {
@@ -9265,7 +9357,7 @@ index 2bfed38d..2419c7bb 100644
          }
  #endif
      } else {
-@@ -678,7 +783,7 @@ static void effStarStoneDisp_1(CameraId cameraId, EffectEntry* effect) {
+@@ -678,7 +813,7 @@ static void effStarStoneDisp_1(CameraId cameraId, EffectEntry* effect) {
              u32 n;
  
              for (n = 0, sz = diamond_7_dl_0_size_tbl, dl = diamond_7_dl_0_tbl; n < sizeof(diamond_7_dl_0_tbl) / sizeof(diamond_7_dl_0_tbl[0]); n++, sz++, dl++) {
@@ -9274,7 +9366,7 @@ index 2bfed38d..2419c7bb 100644
              }
          }
      }
-@@ -693,7 +798,7 @@ static void effStarStoneDisp_1(CameraId cameraId, EffectEntry* effect) {
+@@ -693,7 +828,7 @@ static void effStarStoneDisp_1(CameraId cameraId, EffectEntry* effect) {
              u32 n;
  
              for (n = 0, sz = diamond_1_dl_1_size_tbl, dl = diamond_1_dl_1_tbl; n < sizeof(diamond_1_dl_1_tbl) / sizeof(diamond_1_dl_1_tbl[0]); n++, sz++, dl++) {
@@ -9283,7 +9375,7 @@ index 2bfed38d..2419c7bb 100644
              }
          }
      } else {
-@@ -704,7 +809,7 @@ static void effStarStoneDisp_1(CameraId cameraId, EffectEntry* effect) {
+@@ -704,7 +839,7 @@ static void effStarStoneDisp_1(CameraId cameraId, EffectEntry* effect) {
              u32 n;
  
              for (n = 0, sz = diamond_7_dl_1_size_tbl, dl = diamond_7_dl_1_tbl; n < sizeof(diamond_7_dl_1_tbl) / sizeof(diamond_7_dl_1_tbl[0]); n++, sz++, dl++) {
@@ -9292,7 +9384,7 @@ index 2bfed38d..2419c7bb 100644
              }
          }
      }
-@@ -713,6 +818,10 @@ static void effStarStoneDisp_1(CameraId cameraId, EffectEntry* effect) {
+@@ -713,6 +848,10 @@ static void effStarStoneDisp_1(CameraId cameraId, EffectEntry* effect) {
  /** Draws one half of the split stone; list 0 only once the stone has been dropped. */
  static inline void starStoneCallHalfLists(EffStarStoneWork* w, u8** tbl, u8* sz, u32 n) {
      s32 i;
@@ -9303,6 +9395,15 @@ index 2bfed38d..2419c7bb 100644
      for (i = 0; i < n; i++) {
          if ((w->flags & STARSTONE_FLAG_DROPPED) || (i != 0)) {
              GXCallDisplayList(tbl[i], sz[i] << 5);
+@@ -731,7 +870,7 @@ static void effStarStoneDisp_2(CameraId cameraId, EffectEntry* effect) {
+     s32 type = w->type;
+ 
+     mapSetMaterialFog();
+-    GXSetArray(GX_VA_CLR0, color_tbl[w->type], 4);
++    STAR_COLORS(w->type);
+     GXSetNumChans(1);
+     GXSetChanCtrl(GX_COLOR0A0, GX_FALSE, GX_SRC_REG, GX_SRC_REG, GX_LIGHT_NULL, GX_DF_NONE, GX_AF_NONE);
+     GXSetChanMatColor(GX_COLOR0A0, w->color);
 diff --git a/src/effect/n64/eff_confetti_n64.c b/src/effect/n64/eff_confetti_n64.c
 index c999b084..356c52c0 100644
 --- a/src/effect/n64/eff_confetti_n64.c
