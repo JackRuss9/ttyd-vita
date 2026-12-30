@@ -322,6 +322,13 @@ Los lomos de los libros del estudio pierden su capa algún fotograma suelto.
 - **Texto**: el color del arcoíris solo se calcula cuando se usa. **Humo** (eff_kemutest.c) sin productos de matrices. Público sin senos de ángulos cero.
 - Pendiente: hei_00 al final del capítulo 1 (dos copias de pantalla por fotograma, límite de la GPU), el enjambre de hei_10, el menú de pausa (winDisp) y la carga al empezar un combate.
 
+## Prueba 23 en consola
+- Bien en general, con música. El poder estelar del mapa (Dulce premio, `sac_genki.c`) a 21-28: unos 3200 dibujos por fotograma, 27-36 ms solo en `effStarStoneDisp_1/2`.
+
+## Cambios de la prueba 24
+- **Estrellas de cristal** (eff_starstone.c): el poder crea 35 y guarda las que no usa mil unidades por debajo del escenario, donde se dibujaban igual, con su polvo y su sombra. Ya no. Las tiras de cada una (un dibujo por tira) son una sola lista de triángulos. En PC, durante el poder: de 3316 listas a unas 200, y de unos 5140 dibujos a 2050.
+- En PC la imagen es la misma salvo el orden de dos efectos a la misma distancia (el destello y la estrella que choca).
+
 ## Siguiente
 1. Ver en consola lo que gana la prueba 15; después, lo que quede de `marioStDisp` y `animPoseDrawMtx`.
 2. Estados guardados, imágenes de LiveArea, programas USA y JPN.

@@ -9062,58 +9062,105 @@ index b623fc51..8702d2ab 100644
          if (work->delay == 0 && work->idx0 <= 15) {
              s32 pass;
 diff --git a/src/effect/eff_starstone.c b/src/effect/eff_starstone.c
-index 2bfed38d..dd246275 100644
+index 2bfed38d..2419c7bb 100644
 --- a/src/effect/eff_starstone.c
 +++ b/src/effect/eff_starstone.c
-@@ -24,6 +24,55 @@
+@@ -24,6 +24,102 @@
  static void effStarStoneDisp_2(CameraId cameraId, EffectEntry* effect);
  static void effStarStoneDisp_1(CameraId cameraId, EffectEntry* effect);
  static void effStarStoneMain(EffectEntry* effect);
 +#ifdef TTYD_GX_AURORA
-+/* A stone's lists (thirty-four strips of three or four corners, a list each) called as one. $TTYD_NO_DROPS */
++/* A stone's lists (thirty-four strips of three or four corners, a list each) made one list of triangles, once: a strip is a draw of
++ * its own for the renderer, and Sweet Treat has thirty-five stones. $TTYD_NO_DROPS */
 +#include <stdlib.h>
 +#include <string.h>
-+static void starList(u8** list, u8* size, u32 i, u32 count) {
++enum { STAR_CORNER = 4 }; /* (starStoneSetVtx: an index of a byte for each of the four) */
++/* the corners of the triangles of list[from..count), 0 if there is something else in them */
++static u32 starTriangles(u8* const* list, const u8* size, u32 from, u32 count, u8* out) {
++    u32 n, k, c, corners = 0;
++    for (n = from; n < count; n++) {
++        const u8* at = list[n];
++        const u8* end = at + ((u32)size[n] << 5);
++        while (at < end) {
++            const u8 op = *at;
++            u32 have;
++            if (op == 0) {
++                at++;
++                continue;
++            }
++            if (((op & 0xF8) != 0x98 && (op & 0xF8) != 0x90) || at + 3 > end) {
++                return 0;
++            }
++            have = (u32)at[1] << 8 | at[2];
++            at += 3;
++            if (at + have * STAR_CORNER > end) {
++                return 0;
++            }
++            for (k = 0; k + 2 < have; k += (op & 0xF8) == 0x90 ? 3 : 1) {
++                const BOOL turned = (op & 0xF8) == 0x98 && (k & 1); /* (every other one of a strip is the other way round) */
++                const u32 corner[3] = {turned ? k + 1 : k, turned ? k : k + 1, k + 2};
++                for (c = 0; c < 3; c++, corners++) {
++                    if (out != NULL) {
++                        memcpy(out + corners * STAR_CORNER, at + corner[c] * STAR_CORNER, STAR_CORNER);
++                    }
++                }
++            }
++            at += have * STAR_CORNER;
++        }
++    }
++    return corners;
++}
++
++/* list[from..count) in one call */
++static void starLists(u8** list, u8* size, u32 from, u32 count) {
 +    static struct {
 +        u8** table;
-+        u8* all;
++        u32 from;
++        u8* all; /* NULL: as they are */
 +        u32 bytes;
 +    } sWhole[16];
 +    static int on = -1;
-+    u32 k, n, bytes = 0;
++    u32 k, n;
 +    if (on < 0) {
 +        on = getenv("TTYD_NO_DROPS") == NULL;
 +    }
-+    if (!on) {
-+        GXCallDisplayList(*list, *size << 5);
-+        return;
-+    }
-+    if (i != 0) {
-+        return; /* (with the first) */
-+    }
-+    for (k = 0; k < 16 && sWhole[k].table != NULL && sWhole[k].table != list; k++) {
-+    }
-+    if (k < 16 && sWhole[k].table == NULL) {
-+        for (n = 0; n < count; n++) {
-+            bytes += (u32)size[n] << 5;
-+        }
-+        sWhole[k].all = aligned_alloc(32, bytes);
-+        if (sWhole[k].all != NULL) {
++    for (k = 0; on && k < 16; k++) {
++        if (sWhole[k].table == NULL) {
++            const u32 corners = starTriangles(list, size, from, count, NULL);
++            const u32 bytes = (3 + corners * STAR_CORNER + 31) & ~31u;
 +            sWhole[k].table = list;
-+            for (n = 0; n < count; n++) {
-+                memcpy(sWhole[k].all + sWhole[k].bytes, list[n], (u32)size[n] << 5);
-+                sWhole[k].bytes += (u32)size[n] << 5;
++            sWhole[k].from = from;
++            sWhole[k].bytes = bytes;
++            sWhole[k].all = corners != 0 && corners < 0x10000 ? aligned_alloc(32, bytes) : NULL;
++            if (sWhole[k].all != NULL) {
++                memset(sWhole[k].all, 0, bytes);
++                sWhole[k].all[0] = 0x90; /* GX_TRIANGLES, GX_VTXFMT0 */
++                sWhole[k].all[1] = (u8)(corners >> 8);
++                sWhole[k].all[2] = (u8)corners;
++                starTriangles(list, size, from, count, sWhole[k].all + 3);
 +            }
 +        }
++        if (sWhole[k].table == list && sWhole[k].from == from) {
++            if (sWhole[k].all != NULL) {
++                GXCallDisplayList(sWhole[k].all, sWhole[k].bytes);
++                return;
++            }
++            break;
++        }
 +    }
-+    if (k < 16 && sWhole[k].table == list) {
-+        GXCallDisplayList(sWhole[k].all, sWhole[k].bytes);
-+        return;
-+    }
-+    for (n = 0; n < count; n++) {
++    for (n = from; n < count; n++) {
 +        GXCallDisplayList(list[n], size[n] << 5);
 +    }
 +}
++
++static void starList(u8** list, u8* size, u32 i, u32 count) {
++    if (i == 0) { /* (the rest, with the first) */
++        starLists(list, size, 0, count);
++    }
++}
++
++/* Sweet Treat keeps what is not in use a thousand below the stage: thirty stones out of thirty-five, with their dust */
++#define STAR_PARKED(y) (gp->inBattle != 0 && (y) <= -900.0f)
 +#define STAR_LIST(list, size, i, count) starList(list, size, (u32)(i), (u32)(count))
 +#else
 +#define STAR_LIST(list, size, i, count) GXCallDisplayList(*(list), *(size) << 5)
@@ -9121,7 +9168,30 @@ index 2bfed38d..dd246275 100644
  
  // Model data in the exporter's layout: indexed vertex arrays (positions, normals, colours, texture coordinates),
  // display lists of GX commands (each padded to 32 bytes with GX_NOP) and, per list table, the list sizes in
-@@ -563,11 +612,11 @@ static void effStarStoneDisp_1(CameraId cameraId, EffectEntry* effect) {
+@@ -450,6 +546,10 @@ static void effStarStoneMain(EffectEntry* effect) {
+             ((EffSnowDustN64Work*)w->dust->userdata)->position.y = -1000.0f;
+             ((EffSnowDustN64Work*)w->dust->userdata)->position.z = 0.0f;
+         }
++#ifdef TTYD_GX_AURORA
++        if (STAR_PARKED(w->position.y)) {
++        } else
++#endif
+         if (w->state < 3 && cam == 4) {
+ #if VERSION <= VERSION_DEMO_JP
+             shadowEntry(w->position.x, w->position.y, w->position.z, 8.0f * w->scale);
+@@ -462,6 +562,11 @@ static void effStarStoneMain(EffectEntry* effect) {
+      * the GameCube draws again once the stone splits in halves, or when it draws in another camera or by its caller */
+     PORT_REMAKE_FX_POSE(effect, w->position.x, w->position.y, w->position.z, w->rotY, w->a,
+                         w->state < 3 && !(w->flags & STARSTONE_FLAG_NO_DRAW), cam == CAMERA_3D);
++#ifdef TTYD_GX_AURORA
++    if (STAR_PARKED(w->position.y)) {
++        return;
++    }
++#endif
+     if (!(w->flags & STARSTONE_FLAG_NO_DRAW)) {
+         switch (type) {
+             case 0:
+@@ -563,11 +668,11 @@ static void effStarStoneDisp_1(CameraId cameraId, EffectEntry* effect) {
          starStoneSetVtx(diamond_1_vertex_tbl, diamond_1_normal_tbl, TRUE, diamond_1_color0_tbl, diamond_1_texcoord0_tbl, 13);
  #if VERSION <= VERSION_DEMO_JP
          for (i = 0, size = diamond_1_dl_0_size_tbl, list = diamond_1_dl_0_tbl; i < sizeof(diamond_1_dl_0_tbl) / sizeof(diamond_1_dl_0_tbl[0]); i++, size++, list++) {
@@ -9135,7 +9205,7 @@ index 2bfed38d..dd246275 100644
          }
  #endif
          starStoneSetVtx(diamond_1_vertex_tbl, diamond_1_normal_tbl, FALSE, NULL, diamond_1_texcoord0_tbl, 13);
-@@ -578,12 +627,12 @@ static void effStarStoneDisp_1(CameraId cameraId, EffectEntry* effect) {
+@@ -578,12 +683,12 @@ static void effStarStoneDisp_1(CameraId cameraId, EffectEntry* effect) {
              u32 n;
  
              for (n = 0, sz = diamond_1_dl_1_size_tbl, dl = diamond_1_dl_1_tbl; n < sizeof(diamond_1_dl_1_tbl) / sizeof(diamond_1_dl_1_tbl[0]); n++, sz++, dl++) {
@@ -9150,7 +9220,7 @@ index 2bfed38d..dd246275 100644
          }
  #endif
      } else {
-@@ -595,12 +644,12 @@ static void effStarStoneDisp_1(CameraId cameraId, EffectEntry* effect) {
+@@ -595,12 +700,12 @@ static void effStarStoneDisp_1(CameraId cameraId, EffectEntry* effect) {
              u32 n;
  
              for (n = 0, sz = diamond_7_dl_0_size_tbl, dl = diamond_7_dl_0_tbl; n < sizeof(diamond_7_dl_0_tbl) / sizeof(diamond_7_dl_0_tbl[0]); n++, sz++, dl++) {
@@ -9165,7 +9235,7 @@ index 2bfed38d..dd246275 100644
          }
  #endif
          starStoneSetVtx(diamond_7_vertex_tbl, diamond_7_normal_tbl, TRUE, diamond_7_color0_tbl, diamond_7_texcoord0_tbl, 13);
-@@ -611,12 +660,12 @@ static void effStarStoneDisp_1(CameraId cameraId, EffectEntry* effect) {
+@@ -611,12 +716,12 @@ static void effStarStoneDisp_1(CameraId cameraId, EffectEntry* effect) {
              u32 n;
  
              for (n = 0, sz = diamond_7_dl_1_size_tbl, dl = diamond_7_dl_1_tbl; n < sizeof(diamond_7_dl_1_tbl) / sizeof(diamond_7_dl_1_tbl[0]); n++, sz++, dl++) {
@@ -9180,7 +9250,7 @@ index 2bfed38d..dd246275 100644
          }
  #endif
      }
-@@ -662,12 +711,12 @@ static void effStarStoneDisp_1(CameraId cameraId, EffectEntry* effect) {
+@@ -662,12 +767,12 @@ static void effStarStoneDisp_1(CameraId cameraId, EffectEntry* effect) {
              u32 n;
  
              for (n = 0, sz = diamond_1_dl_0_size_tbl, dl = diamond_1_dl_0_tbl; n < sizeof(diamond_1_dl_0_tbl) / sizeof(diamond_1_dl_0_tbl[0]); n++, sz++, dl++) {
@@ -9195,7 +9265,7 @@ index 2bfed38d..dd246275 100644
          }
  #endif
      } else {
-@@ -678,7 +727,7 @@ static void effStarStoneDisp_1(CameraId cameraId, EffectEntry* effect) {
+@@ -678,7 +783,7 @@ static void effStarStoneDisp_1(CameraId cameraId, EffectEntry* effect) {
              u32 n;
  
              for (n = 0, sz = diamond_7_dl_0_size_tbl, dl = diamond_7_dl_0_tbl; n < sizeof(diamond_7_dl_0_tbl) / sizeof(diamond_7_dl_0_tbl[0]); n++, sz++, dl++) {
@@ -9204,7 +9274,7 @@ index 2bfed38d..dd246275 100644
              }
          }
      }
-@@ -693,7 +742,7 @@ static void effStarStoneDisp_1(CameraId cameraId, EffectEntry* effect) {
+@@ -693,7 +798,7 @@ static void effStarStoneDisp_1(CameraId cameraId, EffectEntry* effect) {
              u32 n;
  
              for (n = 0, sz = diamond_1_dl_1_size_tbl, dl = diamond_1_dl_1_tbl; n < sizeof(diamond_1_dl_1_tbl) / sizeof(diamond_1_dl_1_tbl[0]); n++, sz++, dl++) {
@@ -9213,7 +9283,7 @@ index 2bfed38d..dd246275 100644
              }
          }
      } else {
-@@ -704,7 +753,7 @@ static void effStarStoneDisp_1(CameraId cameraId, EffectEntry* effect) {
+@@ -704,7 +809,7 @@ static void effStarStoneDisp_1(CameraId cameraId, EffectEntry* effect) {
              u32 n;
  
              for (n = 0, sz = diamond_7_dl_1_size_tbl, dl = diamond_7_dl_1_tbl; n < sizeof(diamond_7_dl_1_tbl) / sizeof(diamond_7_dl_1_tbl[0]); n++, sz++, dl++) {
@@ -9222,6 +9292,17 @@ index 2bfed38d..dd246275 100644
              }
          }
      }
+@@ -713,6 +818,10 @@ static void effStarStoneDisp_1(CameraId cameraId, EffectEntry* effect) {
+ /** Draws one half of the split stone; list 0 only once the stone has been dropped. */
+ static inline void starStoneCallHalfLists(EffStarStoneWork* w, u8** tbl, u8* sz, u32 n) {
+     s32 i;
++#ifdef TTYD_GX_AURORA
++    starLists(tbl, sz, w->flags & STARSTONE_FLAG_DROPPED ? 0 : 1, n);
++    return;
++#endif
+     for (i = 0; i < n; i++) {
+         if ((w->flags & STARSTONE_FLAG_DROPPED) || (i != 0)) {
+             GXCallDisplayList(tbl[i], sz[i] << 5);
 diff --git a/src/effect/n64/eff_confetti_n64.c b/src/effect/n64/eff_confetti_n64.c
 index c999b084..356c52c0 100644
 --- a/src/effect/n64/eff_confetti_n64.c
@@ -9597,6 +9678,32 @@ index 4b13b372..eed3044b 100644
          if (!e) {
              return;
          }
+diff --git a/src/effect/n64/eff_snow_dust_n64.c b/src/effect/n64/eff_snow_dust_n64.c
+index 58b20596..b13f32df 100644
+--- a/src/effect/n64/eff_snow_dust_n64.c
++++ b/src/effect/n64/eff_snow_dust_n64.c
+@@ -1,4 +1,5 @@
+ // Paper Mario 64 effect: puffs of snowy dust; used by the freeze and Crystal Star effects.
++#include "mario/mariost.h"
+ #include "eff/n64/eff_snow_dust_n64.h"
+ #include "eff/eff_n64.h"
+ #include "driver/camdrv.h"
+@@ -348,6 +349,15 @@ static void effSnowDustDisp(CameraId cameraId, EffectEntry* effect) {
+ 
+     cam = camGetPtr(cameraId);
+     work = effect->userdata;
++#ifdef TTYD_GX_AURORA
++    if (gp->inBattle != 0) { /* (of a star that is not in use: eff_starstone.c) */
++        for (i = 1; i < effect->count && (work[i].seq < 0 || work[i].position.y <= -900.0f); i++) {
++        }
++        if (i >= effect->count) {
++            return;
++        }
++    }
++#endif
+     scale = (f32)work->alpha / 255.0f * work->scale;
+     type = work->type;
+     GXSetTevColor(GX_TEVREG1, (GXColor){work->kr, work->kg, work->kb, work->ka});
 diff --git a/src/effect/n64/eff_snowfall_n64.c b/src/effect/n64/eff_snowfall_n64.c
 index f94c6b80..80f39ab5 100644
 --- a/src/effect/n64/eff_snowfall_n64.c
@@ -9622,6 +9729,28 @@ index f94c6b80..80f39ab5 100644
      PSMTXRotRad(rot, 'y', 0.017453292f * -camGetPtr(CAMERA_3D)->viewYaw);
      PSMTXConcat(cam->view, rot, rot);
      i = 0;
+diff --git a/src/effect/n64/eff_stardust_n64.c b/src/effect/n64/eff_stardust_n64.c
+index 3258ce06..ec88343e 100644
+--- a/src/effect/n64/eff_stardust_n64.c
++++ b/src/effect/n64/eff_stardust_n64.c
+@@ -1,4 +1,5 @@
+ // Paper Mario 64 effect: a burst of colored sparkle stars from a point; setters change color, scale and camera.
++#include "mario/mariost.h"
+ #include "eff/n64/eff_stardust_n64.h"
+ #include "eff/eff_n64.h"
+ #include "driver/camdrv.h"
+@@ -328,6 +329,11 @@ static void effStardustDisp(CameraId cameraId, EffectEntry* effect) {
+ 
+     camera = camGetPtr(cameraId);
+     work = effect->userdata;
++#ifdef TTYD_GX_AURORA
++    if (gp->inBattle != 0 && work->position.y <= -900.0f) {
++        return; /* (of a star that is not in use: eff_starstone.c) */
++    }
++#endif
+     cr = work->cr;
+     cg = work->cg;
+     cb = work->cb;
 diff --git a/src/effect/n64/eff_water_damage_n64.c b/src/effect/n64/eff_water_damage_n64.c
 index 07f3830d..e335739d 100644
 --- a/src/effect/n64/eff_water_damage_n64.c

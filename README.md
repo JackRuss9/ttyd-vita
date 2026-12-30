@@ -8,12 +8,12 @@ A native port of the GameCube game to the PS Vita. It builds
 
 ## State
 
-In testing, by one player so far: the prologue, from the boat to the Thousand-Year Door, has been played on a console, with
-its battles, menus, cutscenes and saves. Later chapters are untested on a console.
+In testing, by one player so far: the prologue and Chapter 1's area (Petal Meadows, Petalburg, Hooktail Castle's outside) have
+been played on a console, with their battles, menus, cutscenes and saves. Later chapters are untested on a console.
 
 | | |
 | --- | --- |
-| Speed | 60 frames a second in most of the prologue, at the screen's full 960x544. Rogueport's main square is the heaviest room measured and can go below; so can some transitions |
+| Speed | 60 frames a second most of the time so far, at the screen's full 960x544. Rogueport's main square is the heaviest room measured and can go below; so can some transitions |
 | Picture | 16:9 or 4:3, by the GXM renderer of [tww-vita](https://github.com/JackRuss9/tww-vita) |
 | Sound | music and effects |
 | Saves | the game's own memory card, and an optional autosave |
